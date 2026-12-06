@@ -8,6 +8,9 @@ import zipfile
 import re
 import hashlib
 import calendar
+import hmac
+import threading
+import time
 
 from flask import (
     Flask,
@@ -21,6 +24,7 @@ from flask import (
 from flask import send_from_directory
 from werkzeug.exceptions import HTTPException
 from flask_sqlalchemy import SQLAlchemy
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 
 app = Flask(__name__)
@@ -68,9 +72,29 @@ if not API_TOKEN:
         "(z.B. in /etc/serviceplan.env)."
     )
 
+if len(API_TOKEN) < 32:
+    app.logger.warning(
+        "SERVICEPLAN_API_TOKEN ist sehr kurz (%s Zeichen). Für den Zugriff aus dem "
+        "Internet bitte ein langes Zufalls-Token verwenden (siehe README).", len(API_TOKEN)
+    )
+
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///serviceplan.db"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
+
+
+def _env_flag(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# Läuft ServicePlan hinter einem Reverse-Proxy (nginx, ggf. mit Authelia),
+# muss SERVICEPLAN_TRUST_PROXY=1 gesetzt werden. Dann werden die vom Proxy
+# gesetzten Header X-Forwarded-For/-Proto/-Host ausgewertet, damit die echte
+# Client-IP (für die Sperre bei Fehlversuchen) und HTTPS erkannt werden.
+# Ohne Proxy NICHT setzen, sonst könnten Clients ihre IP fälschen.
+TRUST_PROXY = _env_flag("SERVICEPLAN_TRUST_PROXY")
+if TRUST_PROXY:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 db = SQLAlchemy(app)
 UPLOAD_DIR = os.path.join(app.instance_path, "uploads")
@@ -338,20 +362,66 @@ class Attachment(db.Model):
 # Auth-Decorator für die API
 # ============================================================
 
+# Sperre nach zu vielen Fehlversuchen (pro Client-IP, pro Gunicorn-Worker).
+AUTH_MAX_FAILURES = 10            # Fehlversuche ...
+AUTH_FAILURE_WINDOW = 10 * 60     # ... innerhalb von 10 Minuten
+AUTH_LOCKOUT_SECONDS = 15 * 60    # führen zu 15 Minuten Sperre
+
+_auth_failures = {}
+_auth_lock = threading.Lock()
+
+
+def _auth_lockout_remaining(client):
+    with _auth_lock:
+        entry = _auth_failures.get(client)
+        if not entry:
+            return 0
+        remaining = entry.get("locked_until", 0) - time.monotonic()
+        return max(0, int(remaining))
+
+
+def _register_auth_failure(client):
+    now = time.monotonic()
+    with _auth_lock:
+        # Alte Einträge aufräumen, damit der Speicher nicht wächst.
+        if len(_auth_failures) > 10000:
+            for key in [k for k, v in _auth_failures.items()
+                        if v.get("locked_until", 0) < now and now - v["first"] > AUTH_FAILURE_WINDOW]:
+                del _auth_failures[key]
+        entry = _auth_failures.get(client)
+        if not entry or now - entry["first"] > AUTH_FAILURE_WINDOW:
+            entry = {"first": now, "count": 0}
+            _auth_failures[client] = entry
+        entry["count"] += 1
+        if entry["count"] >= AUTH_MAX_FAILURES:
+            entry["locked_until"] = now + AUTH_LOCKOUT_SECONDS
+            entry["first"] = now
+            entry["count"] = 0
+            app.logger.warning("Zu viele ungültige Token-Versuche von %s – gesperrt für %s s", client, AUTH_LOCKOUT_SECONDS)
+
+
 def require_token(view):
 
     @wraps(view)
     def wrapped(*args, **kwargs):
+
+        client = request.remote_addr or "unbekannt"
+
+        if _auth_lockout_remaining(client) > 0:
+            abort(429)
 
         auth_header = request.headers.get("Authorization", "")
 
         token = (
             auth_header[7:]
             if auth_header.startswith("Bearer ")
-            else None
+            else ""
         )
 
-        if not token or token != API_TOKEN:
+        # Zeitkonstanter Vergleich, damit die Antwortzeit nichts über das
+        # Token verrät.
+        if not token or not hmac.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
+            _register_auth_failure(client)
             abort(401)
 
         return view(*args, **kwargs)
@@ -361,7 +431,23 @@ def require_token(view):
 
 @app.errorhandler(401)
 def handle_unauthorized(error):
-    return jsonify({"error": "Ungültiges oder fehlendes Token."}), 401
+    response = jsonify({"error": "Ungültiges oder fehlendes Token."})
+    # Kennzeichnet, dass ServicePlan selbst das Token abgelehnt hat – im
+    # Unterschied zu einem 401 eines vorgeschalteten Proxys (z.B. Authelia).
+    response.headers["X-ServicePlan-Auth"] = "invalid-token"
+    return response, 401
+
+
+@app.errorhandler(429)
+def handle_too_many_requests(error):
+    response = jsonify({"error": "Zu viele ungültige Anmeldeversuche. Bitte später erneut versuchen."})
+    response.headers["Retry-After"] = str(AUTH_LOCKOUT_SECONDS)
+    return response, 429
+
+
+@app.errorhandler(413)
+def handle_too_large(error):
+    return jsonify({"error": "Datei ist zu groß (maximal 50 MB)."}), 413
 
 
 @app.errorhandler(404)
@@ -387,6 +473,42 @@ def handle_unexpected_error(error):
     app.logger.exception("Unerwarteter Fehler")
 
     return jsonify({"error": "Interner Serverfehler."}), 500
+
+
+CONTENT_SECURITY_POLICY = "; ".join([
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' blob: data:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "frame-src 'none'",
+    # PDFs werden als blob:-Dokument im neuen Tab angezeigt; der PDF-Viewer
+    # des Browsers zählt als Plugin und braucht daher object-src blob:.
+    "object-src 'self' blob:",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+
+
+@app.after_request
+def add_security_headers(response):
+    headers = response.headers
+    headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(self), payment=(), usb=()")
+    if request.is_secure:
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    if request.path.startswith("/api/"):
+        # API-Antworten enthalten persönliche Daten: nie in fremden Caches ablegen.
+        headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 @app.route("/service-worker.js")
@@ -709,6 +831,29 @@ def _attachment_path(attachment):
     return os.path.join(UPLOAD_DIR, attachment.stored_filename)
 
 
+# Dateitypen, die die App direkt anzeigen darf. Alles andere (z.B. HTML, SVG,
+# JavaScript) wird als neutraler Download gespeichert und ausgeliefert, damit
+# eine hochgeladene Datei keinen Code im Kontext der App ausführen kann.
+SAFE_INLINE_MIME_TYPES = {
+    "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif", "image/bmp", "image/avif",
+    "application/pdf", "text/plain",
+}
+DOWNLOAD_MIME_TYPES = {
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/zip", "application/octet-stream",
+}
+
+
+def _sanitize_mime_type(mime_type):
+    mime_type = (mime_type or "").split(";")[0].strip().lower()
+    if mime_type in SAFE_INLINE_MIME_TYPES or mime_type in DOWNLOAD_MIME_TYPES:
+        return mime_type
+    return "application/octet-stream"
+
+
 def _safe_filename(filename):
     filename = os.path.basename(filename or "datei")
     return filename[:255] or "datei"
@@ -752,7 +897,7 @@ def api_create_attachment():
         filename=_safe_filename(file.filename),
         title=_safe_filename(request.form.get("title") or file.filename),
         stored_filename=stored_filename,
-        mime_type=file.mimetype or "application/octet-stream",
+        mime_type=_sanitize_mime_type(file.mimetype),
         file_size=size,
         is_vehicle_image=is_vehicle_image
     )
@@ -777,7 +922,18 @@ def api_attachment_content(attachment_id):
     path = _attachment_path(attachment)
     if not os.path.isfile(path):
         abort(404)
-    return send_file(path, mimetype=attachment.mime_type, download_name=attachment.filename, conditional=True)
+    mime_type = _sanitize_mime_type(attachment.mime_type)
+    inline = mime_type in SAFE_INLINE_MIME_TYPES
+    response = send_file(
+        path,
+        mimetype=mime_type,
+        download_name=attachment.filename,
+        as_attachment=not inline,
+        conditional=True
+    )
+    # Auch angezeigte Dateien dürfen keine Skripte ausführen.
+    response.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+    return response
 
 
 @app.route("/api/vehicles/<int:vehicle_id>/export.pdf")
@@ -1090,6 +1246,10 @@ def _safe_backup_filename(filename):
     return name or "Datei"
 
 
+MAX_IMPORT_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024   # 2 GB
+MAX_IMPORT_JSON_BYTES = 100 * 1024 * 1024             # 100 MB
+
+
 @app.route("/api/backup/import", methods=["POST"])
 @require_token
 def api_import():
@@ -1111,6 +1271,10 @@ def api_import():
             zip_file = zipfile.ZipFile(uploaded.stream)
             if "backup.json" not in zip_file.namelist():
                 return jsonify({"error": "Ungültiges ServicePlan-ZIP: backup.json fehlt."}), 400
+            # Schutz vor „ZIP-Bomben“: entpackte Größe begrenzen.
+            total_size = sum(info.file_size for info in zip_file.infolist())
+            if total_size > MAX_IMPORT_UNPACKED_BYTES or zip_file.getinfo("backup.json").file_size > MAX_IMPORT_JSON_BYTES:
+                return jsonify({"error": "Das Backup ist entpackt zu groß."}), 400
             data = json.loads(zip_file.read("backup.json").decode("utf-8"))
         except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return jsonify({"error": f"Ungültiges ServicePlan-ZIP: {exc}"}), 400
@@ -1246,7 +1410,7 @@ def api_import():
             filename=old_attachment.get("filename") or "Datei",
             title=old_attachment.get("title") or old_attachment.get("filename") or "Datei",
             stored_filename=stored_filename,
-            mime_type=old_attachment.get("mimeType") or "application/octet-stream",
+            mime_type=_sanitize_mime_type(old_attachment.get("mimeType")),
             file_size=os.path.getsize(destination),
             is_vehicle_image=bool(old_attachment.get("isVehicleImage")),
             created_at=(datetime.fromisoformat(old_attachment["createdAt"]) if old_attachment.get("createdAt") else datetime.now(timezone.utc))

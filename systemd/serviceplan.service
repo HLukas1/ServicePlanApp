@@ -8,9 +8,13 @@ User=serviceplan
 Group=serviceplan
 WorkingDirectory=/opt/serviceplan
 EnvironmentFile=/etc/serviceplan.env
-ExecStart=/opt/serviceplan/venv/bin/gunicorn -w 2 -b 0.0.0.0:5000 app:app
+ExecStart=/opt/serviceplan/venv/bin/gunicorn -c /opt/serviceplan/gunicorn.conf.py app:app
 Restart=on-failure
 RestartSec=5
+
+# Absicherung: keine zusätzlichen Rechte, neue Dateien nicht für alle lesbar.
+NoNewPrivileges=true
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target

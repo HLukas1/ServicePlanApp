@@ -7,7 +7,7 @@
 // - app.js und style.css werden mit einer Versionskennung (?v=...) geladen.
 //   Neue Version = neue URL, alte Kopien werden automatisch aufgeräumt.
 
-const CACHE_NAME = "serviceplan-shell-v14";
+const CACHE_NAME = "serviceplan-shell-v15";
 const NAVIGATION_TIMEOUT_MS = 4000;
 
 const SHELL_FILES = [
@@ -71,7 +71,7 @@ self.addEventListener("fetch", (event) => {
       const cache = await caches.open(CACHE_NAME);
       try {
         const response = await fetchWithTimeout(event.request, NAVIGATION_TIMEOUT_MS);
-        if (response.ok) await cache.put("/", response.clone());
+        if (response.ok && !response.redirected) await cache.put("/", response.clone());
         return response;
       } catch (err) {
         const cached = await cache.match("/");
@@ -91,7 +91,11 @@ self.addEventListener("fetch", (event) => {
 
     try {
       const response = await fetch(event.request);
-      if (response.ok) event.waitUntil(putAndPrune(cache, event.request, response.clone()));
+      // Nur echte Antworten der App speichern – keine Weiterleitung auf eine
+      // Login-Seite (z.B. Authelia), sonst landet deren HTML im Cache.
+      if (response.ok && !response.redirected && response.type === "basic") {
+        event.waitUntil(putAndPrune(cache, event.request, response.clone()));
+      }
       return response;
     } catch (err) {
       // Offline-Fallback: irgendeine gespeicherte Version derselben Datei.

@@ -761,6 +761,7 @@ h1, h2, h3 {
 .sync-dot-syncing { background: #f59e0b; }
 .sync-dot-error,
 .sync-dot-auth-error { background: #ef4444; }
+.sync-dot-reauth { background: #f59e0b; }
 
 .pending-badge {
     position: absolute;

@@ -361,11 +361,63 @@ Danach den Dienst neu starten (`sudo systemctl restart serviceplan`) und auf all
 
 ServicePlan ist zunächst für das **Heimnetz** eingerichtet und läuft dort unverschlüsselt über `http://…:5000`.
 
-- **Port 5000 nicht direkt ins Internet freigeben** (keine Portweiterleitung am Router). Das Geräte-Token würde sonst unverschlüsselt übertragen.
-- Für den Zugriff von unterwegs gibt es zwei sichere Wege:
-  - **VPN** ins Heimnetz, z. B. WireGuard (in vielen Routern wie der FRITZ!Box eingebaut) oder Tailscale
-  - ein **Reverse-Proxy mit HTTPS**, z. B. Caddy oder nginx, oder ein Cloudflare Tunnel
-- Mit HTTPS funktionieren zusätzlich die Installation als App und der Offline-Modus auf allen Geräten vollständig. Viele Browser erlauben das nur über HTTPS.
+> ⚠️ **Port 5000 niemals direkt ins Internet freigeben** (keine Portweiterleitung am Router). Das Geräte-Token würde sonst unverschlüsselt übertragen, und jeder im selben WLAN könnte es mitlesen.
+
+Für den Zugriff von unterwegs gibt es zwei sichere Wege:
+
+- **VPN** ins Heimnetz, z. B. WireGuard (in vielen Routern wie der FRITZ!Box eingebaut) oder Tailscale. Die App bleibt dann für Fremde unsichtbar.
+- **nginx mit HTTPS**, idealerweise mit **Authelia** als zusätzlichem Login davor. Diesen Weg beschreibt der folgende Abschnitt.
+
+### Eingebaute Schutzmaßnahmen
+
+| Schutz | Wirkung |
+|---|---|
+| Geräte-Token für alle Daten | Ohne gültiges Token gibt es keinen Zugriff auf Fahrzeuge, Wartungen, Anhänge oder Backups |
+| Zeitkonstanter Token-Vergleich | Die Antwortzeit verrät nichts über das Token |
+| Sperre bei Fehlversuchen | Nach 10 ungültigen Versuchen in 10 Minuten wird die IP-Adresse für 15 Minuten gesperrt (je Gunicorn-Prozess) |
+| Sicherheits-Header | Content-Security-Policy, `nosniff`, Schutz vor Einbetten in fremde Seiten (Clickjacking), `no-referrer`, HSTS bei HTTPS |
+| Sichere Anhänge | HTML, SVG, Skripte usw. werden nur als Download ausgeliefert und nie in der App ausgeführt |
+| Schutz beim Backup-Import | ZIP-Dateien, die entpackt über 2 GB groß wären („ZIP-Bomben“), werden abgelehnt |
+| Kein Caching persönlicher Daten | API-Antworten werden mit `Cache-Control: no-store` ausgeliefert |
+| Eigener Systembenutzer | Die App läuft als Benutzer `serviceplan`, nie als `root`, und ohne zusätzliche Rechte (`NoNewPrivileges`) |
+
+### Betrieb hinter nginx und Authelia
+
+**1. ServicePlan konfigurieren:** In `/etc/serviceplan.env` zusätzlich eintragen:
+
+```bash
+# ServicePlan läuft hinter einem Reverse-Proxy (echte Client-IP und HTTPS erkennen)
+SERVICEPLAN_TRUST_PROXY=1
+# Nur noch lokal erreichbar – wenn nginx auf DEMSELBEN Server läuft
+SERVICEPLAN_BIND=127.0.0.1:5000
+```
+
+Läuft nginx auf einem **anderen** Server oder Container, lässt du `SERVICEPLAN_BIND` weg (Standard `0.0.0.0:5000`). Begrenze Port 5000 dann per Firewall auf die IP-Adresse des nginx-Servers.
+
+> `SERVICEPLAN_TRUST_PROXY=1` nur setzen, wenn ServicePlan wirklich hinter einem Proxy läuft. Sonst könnten Clients ihre IP-Adresse fälschen und die Sperre bei Fehlversuchen umgehen.
+
+Danach den Dienst neu starten:
+
+```bash
+sudo systemctl restart serviceplan
+```
+
+**2. nginx einrichten:** Eine vollständige Beispielkonfiguration mit HTTPS-Weiterleitung, Authelia-Prüfung und den nötigen Proxy-Headern liegt unter [`docs/nginx-authelia-beispiel.conf`](docs/nginx-authelia-beispiel.conf). Wichtig dabei:
+
+- `client_max_body_size 50m;`, sonst scheitern größere Uploads und Backup-Importe
+- `X-Forwarded-For` auf `$remote_addr` setzen und `X-Forwarded-Proto` mitsenden
+- `/static/manifest.json` und `/static/icons/` ohne Authelia freigeben. Sie enthalten keine Daten, werden aber für „Zum Startbildschirm hinzufügen“ gebraucht.
+
+**3. Authelia:** Für die Domain von ServicePlan eine Regel mit `two_factor` (empfohlen) oder `one_factor` anlegen.
+
+**Zusammenspiel mit der App:** Läuft die Authelia-Anmeldung ab, zeigt die App beim Synchronisieren „Anmeldung abgelaufen“. Das Geräte-Token bleibt erhalten. Nach dem Neuladen der Seite meldest du dich bei Authelia an, und es geht weiter.
+
+### Weitere Empfehlungen
+
+- **Automatische Sicherheitsupdates** für das System: `sudo apt install -y unattended-upgrades`
+- **Regelmäßige Backups** über ⚙️ Einstellungen → „Backup herunterladen“, gespeichert auf einem anderen Gerät
+- **Gerät verloren?** Sofort das Token ändern (siehe [Geräte-Token ändern](#geräte-token-ändern)) und auf allen anderen Geräten neu eingeben
+- **Langes Token verwenden:** Das von `setup.sh` erzeugte Token (64 Zeichen) ist ideal. Bei kürzeren Token warnt die App im Log.
 
 Nicht in das GitHub-Repository gehören:
 
@@ -386,7 +438,7 @@ Die `.gitignore` des Projekts schließt diese Dateien bereits aus.
 | Backend | Python, Flask, Flask-SQLAlchemy |
 | Datenbank | SQLite (`instance/serviceplan.db`) |
 | PDF-Bericht | ReportLab, pypdf |
-| Webserver | Gunicorn als systemd-Dienst, Port 5000 |
+| Webserver | Gunicorn als systemd-Dienst (`gunicorn.conf.py`), Port 5000 |
 | Frontend | JavaScript, Single-Page-App, PWA mit Service Worker |
 | Offline-Speicher | IndexedDB mit Warteschlange für Änderungen |
 | Authentifizierung | Bearer-Token (`SERVICEPLAN_API_TOKEN`) |

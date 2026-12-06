@@ -1,5 +1,18 @@
 # Changelog
 
+## 7.2.0 – Sicherheit
+
+- Zeitkonstanter Token-Vergleich und Sperre nach 10 Fehlversuchen in 10 Minuten (15 Minuten je IP).
+- Sicherheits-Header: Content-Security-Policy, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Cross-Origin-Policies, Permissions-Policy, HSTS bei HTTPS; API-Antworten mit `Cache-Control: no-store`.
+- Anhänge: Nur sichere Dateitypen (Bilder, PDF, Text) werden angezeigt, alle anderen (z.B. HTML, SVG) nur heruntergeladen.
+- Backup-Import lehnt ZIP-Bomben ab (entpackt max. 2 GB).
+- Betrieb hinter Reverse-Proxy: `SERVICEPLAN_TRUST_PROXY=1` wertet `X-Forwarded-*` aus.
+- Neue `gunicorn.conf.py`; Adresse über `SERVICEPLAN_BIND` einstellbar (z.B. `127.0.0.1:5000` hinter nginx).
+- systemd-Dienst mit `NoNewPrivileges` und `UMask=0027`; `update.sh` aktualisiert den Dienst automatisch (alte Datei wird gesichert).
+- Authelia-tauglich: Eine abgelaufene Proxy-Anmeldung löscht nicht mehr das Geräte-Token; Login-Seiten landen nicht im Offline-Cache.
+- Beispielkonfiguration für nginx + Authelia unter `docs/nginx-authelia-beispiel.conf`.
+- Warnung im Log bei zu kurzem Token.
+
 ## 7.1.0
 
 - Neue Übersicht „Was ist fällig?“ auf der Startseite: überfällige und bald fällige Termine aller Fahrzeuge, farbig markiert.

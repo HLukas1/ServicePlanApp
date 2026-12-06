@@ -129,6 +129,33 @@ function getToken() {
   return localStorage.getItem("apiToken") || "";
 }
 
+function isProxyLoginResponse(res) {
+  if (res.status === 401 || res.status === 403) {
+    return !res.headers.get("X-ServicePlan-Auth") && !(res.headers.get("Content-Type") || "").includes("application/json");
+  }
+  // fetch folgt Weiterleitungen: landet die Anfrage auf einer Login-Seite,
+  // kommt statt JSON eine HTML-Seite zurück.
+  if (res.redirected) return true;
+  return res.ok && (res.headers.get("Content-Type") || "").includes("text/html");
+}
+
+// Unterscheidet „Geräte-Token ungültig“ (ServicePlan selbst) von „Anmeldung
+// am vorgeschalteten Login abgelaufen“ (z.B. Authelia über nginx).
+function checkAuthResponse(res) {
+  if (res.status === 401 && res.headers.get("X-ServicePlan-Auth") === "invalid-token") {
+    localStorage.removeItem("apiToken");
+    const err = new Error("Nicht autorisiert");
+    err.code = 401;
+    throw err;
+  }
+  if (isProxyLoginResponse(res)) {
+    // Token NICHT löschen – nur die Proxy-Anmeldung ist abgelaufen.
+    const err = new Error("Anmeldung abgelaufen – bitte die Seite neu laden und erneut anmelden.");
+    err.code = "reauth";
+    throw err;
+  }
+}
+
 async function apiFetch(path, { method = "GET", body } = {}) {
   const token = getToken();
 
@@ -141,12 +168,7 @@ async function apiFetch(path, { method = "GET", body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined
   });
 
-  if (res.status === 401) {
-    localStorage.removeItem("apiToken");
-    const err = new Error("Nicht autorisiert");
-    err.code = 401;
-    throw err;
-  }
+  checkAuthResponse(res);
 
   if (!res.ok) {
     let message = `Fehler ${res.status}`;
@@ -189,7 +211,7 @@ async function checkServerConnection() {
 
     clearTimeout(timeout);
 
-    return res.ok;
+    return res.ok && !isProxyLoginResponse(res);
   } catch (err) {
     return false;
   }
@@ -389,12 +411,7 @@ async function apiUploadAttachment(localAttachment, refs = {}) {
     body: form
   });
 
-  if (res.status === 401) {
-    localStorage.removeItem("apiToken");
-    const err = new Error("Nicht autorisiert");
-    err.code = 401;
-    throw err;
-  }
+  checkAuthResponse(res);
   if (!res.ok) {
     let message = `Fehler ${res.status}`;
     try {
@@ -420,7 +437,7 @@ async function loadAttachmentBlob(attachment) {
     headers: { "Authorization": `Bearer ${getToken()}` },
     cache: "force-cache"
   });
-  if (!res.ok) return null;
+  if (!res.ok || isProxyLoginResponse(res)) return null;
   const blob = await res.blob();
   try { await idbPut("attachmentBlobs", { id: attachment.id, blob }); } catch (e) {
     console.warn("Lokaler Bild-Cache konnte nicht gespeichert werden", e);
@@ -428,12 +445,34 @@ async function loadAttachmentBlob(attachment) {
   return blob;
 }
 
+// Nur diese Typen werden in der App/im Browser angezeigt. Alles andere wird
+// heruntergeladen, damit z.B. eine HTML- oder SVG-Datei keinen Code im
+// Kontext der App ausführen kann.
+const INLINE_SAFE_TYPES = new Set([
+  "image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif", "image/bmp", "image/avif",
+  "application/pdf", "text/plain"
+]);
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename || "Datei";
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 async function openAttachment(id) {
   const attachment = await idbGetById("attachments", id);
   if (!attachment) return;
   const blob = await loadAttachmentBlob(attachment);
   if (!blob) return;
-  const url = URL.createObjectURL(blob);
+  const type = (blob.type || attachment.mime_type || "").split(";")[0].trim().toLowerCase();
+  if (!INLINE_SAFE_TYPES.has(type)) {
+    downloadBlob(blob, attachment.filename || attachment.title);
+    return;
+  }
+  const url = URL.createObjectURL(blob.type === type ? blob : new Blob([blob], { type }));
   const win = window.open(url, "_blank");
   if (!win) window.location.href = url;
   setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -726,7 +765,7 @@ async function sync({ rerender = true, manual = false } = {}) {
     setSyncStatus("idle");
   } catch (err) {
     console.warn("Sync fehlgeschlagen:", err);
-    setSyncStatus(err.code === 401 ? "auth-error" : "error");
+    setSyncStatus(err.code === 401 ? "auth-error" : err.code === "reauth" ? "reauth" : "error");
     if (manual) throw err;
     if (err.code === 401) await renderCurrentRoute();
     syncing = false;
@@ -755,7 +794,8 @@ function setSyncStatus(status) {
     idle: "Synchronisiert",
     syncing: "Synchronisiere…",
     error: "Sync fehlgeschlagen",
-    "auth-error": "Token ungültig"
+    "auth-error": "Token ungültig",
+    "reauth": "Neu anmelden"
   };
   dot.title = labels[status] || "";
 }
