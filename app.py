@@ -747,6 +747,60 @@ def api_login():
     })
 
 
+_setup_lock = threading.Lock()
+
+
+@app.route("/api/auth/setup", methods=["GET"])
+def api_setup_status():
+    """Zeigt der App, ob noch kein Benutzer existiert (Ersteinrichtung)."""
+    return jsonify({"needs_setup": User.query.count() == 0})
+
+
+@app.route("/api/auth/setup", methods=["POST"])
+def api_setup():
+    """Legt bei einer frischen Installation den ersten Administrator an.
+
+    Nur möglich, solange es noch keinen Benutzer gibt, und nur mit dem
+    Einrichtungs-Code (SERVICEPLAN_API_TOKEN aus /etc/serviceplan.env). So kann
+    niemand aus dem Internet einer frisch installierten App zuvorkommen.
+    """
+    client = request.remote_addr or "unbekannt"
+    if _auth_lockout_remaining(client) > 0:
+        abort(429)
+
+    data = request.get_json(force=True, silent=True) or {}
+    setup_code = data.get("setup_code") if isinstance(data.get("setup_code"), str) else ""
+    username = _normalize_username(data.get("username"))
+    password = data.get("password")
+
+    with _setup_lock:
+        if User.query.count() > 0:
+            return jsonify({"error": "Die Einrichtung ist bereits abgeschlossen. Bitte normal anmelden."}), 409
+
+        if not setup_code or len(setup_code) > 500 or not hmac.compare_digest(
+            setup_code.strip().encode("utf-8"), API_TOKEN.encode("utf-8")
+        ):
+            _register_auth_failure(client)
+            app.logger.warning("Ersteinrichtung mit falschem Einrichtungs-Code von %s", client)
+            return jsonify({"error": "Der Einrichtungs-Code ist falsch."}), 400
+
+        error = _validate_username(username) or _validate_password(password)
+        if error:
+            return jsonify({"error": error}), 400
+
+        user = User(username=username, password_hash=generate_password_hash(password), is_admin=True, active=True)
+        db.session.add(user)
+        db.session.commit()
+
+    token, device = _create_device_session(user, data.get("device_name"))
+    app.logger.info("Ersteinrichtung: Administrator %s angelegt", user.username)
+    return jsonify({
+        "token": token,
+        "account": {"type": "user", "username": user.username, "user_id": user.id,
+                    "is_admin": True, "device_id": device.id},
+    })
+
+
 @app.route("/api/auth/me")
 @require_token
 def api_me():

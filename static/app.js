@@ -835,6 +835,11 @@ async function renderCurrentRoute() {
   const root = document.getElementById("app");
 
   if (!getToken()) {
+    if (await needsFirstSetup()) {
+      root.innerHTML = renderSetupScreen();
+      bindSetupScreen();
+      return;
+    }
     root.innerHTML = renderTokenScreen();
     bindTokenScreen();
     return;
@@ -981,6 +986,112 @@ function renderTokenScreen() {
       </form>
     </details>
   </main>`;
+}
+
+// ---------- Ersteinrichtung (erster Administrator) ----------
+
+async function needsFirstSetup() {
+  if (!navigator.onLine) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch("/api/auth/setup", { signal: ctrl.signal, cache: "no-store" });
+    if (!res.ok || isProxyLoginResponse(res)) return false;
+    const data = await res.json();
+    return data.needs_setup === true;
+  } catch (_) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function renderSetupScreen() {
+  return `<main class="container container-narrow login-page">
+    <div class="login-brand">
+      <img class="login-logo" src="/static/icons/icon-192.png" alt="ServicePlan">
+      <h1>Willkommen bei ServicePlanAPP</h1>
+    </div>
+    <p class="subtitle" style="text-align:center; margin-bottom:20px;">
+      Ersteinrichtung: Lege den ersten Benutzer an. Er wird Administrator und kann später weitere Benutzer anlegen.
+    </p>
+    <div id="setup-message"></div>
+    <form id="setup-form" class="form-card">
+      <div class="form-section">
+        <div class="field">
+          <label for="setup-code">Einrichtungs-Code</label>
+          <input id="setup-code" type="password" name="setup_code" autocomplete="off" required autofocus>
+          <p class="field-hint">Das ist das Geräte-Token vom Server. Anzeigen mit:<br><code>sudo grep SERVICEPLAN_API_TOKEN /etc/serviceplan.env</code><br>(der Teil nach dem <code>=</code>)</p>
+        </div>
+        <div class="field">
+          <label for="setup-username">Benutzername</label>
+          <input id="setup-username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="50">
+          <p class="field-hint">3–50 Zeichen: Kleinbuchstaben, Ziffern, Punkt, Binde- und Unterstrich.</p>
+        </div>
+        <div class="field">
+          <label for="setup-password">Passwort</label>
+          <input id="setup-password" type="password" name="password" autocomplete="new-password" required minlength="10" maxlength="200">
+          <p class="field-hint">Mindestens 10 Zeichen.</p>
+        </div>
+        <div class="field">
+          <label for="setup-password2">Passwort wiederholen</label>
+          <input id="setup-password2" type="password" name="password2" autocomplete="new-password" required>
+        </div>
+        <div class="field">
+          <label for="setup-device">Name dieses Geräts</label>
+          <input id="setup-device" type="text" name="device_name" maxlength="100" value="${escapeHtml(guessDeviceName())}">
+        </div>
+      </div>
+      <div class="form-buttons">
+        <button type="submit" class="btn btn-primary">Administrator anlegen</button>
+      </div>
+    </form>
+  </main>`;
+}
+
+function bindSetupScreen() {
+  const msgBox = document.getElementById("setup-message");
+  const showError = (text) => { msgBox.innerHTML = `<div class="message error">${escapeHtml(text)}</div>`; };
+
+  document.getElementById("setup-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const btn = form.querySelector('button[type="submit"]');
+    const raw = readFormData(form);
+    if (raw.password !== raw.password2) {
+      showError("Die Passwörter stimmen nicht überein.");
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/auth/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          setup_code: raw.setup_code.trim(),
+          username: raw.username.trim().toLowerCase(),
+          password: raw.password,
+          device_name: raw.device_name
+        })
+      });
+      if (isProxyLoginResponse(res)) throw new Error("Anmeldung am vorgeschalteten Login abgelaufen – bitte Seite neu laden.");
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        // Jemand anderes hat die Einrichtung schon abgeschlossen → normale Anmeldung.
+        document.getElementById("app").innerHTML = renderTokenScreen();
+        bindTokenScreen();
+        return;
+      }
+      if (res.status === 429) throw new Error("Zu viele Fehlversuche. Bitte später erneut versuchen.");
+      if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
+      localStorage.setItem("apiToken", data.token);
+      setAccount(data.account);
+      await finishLogin();
+    } catch (err) {
+      showError(err.message === "Failed to fetch" ? "Server nicht erreichbar." : err.message);
+      btn.disabled = false;
+    }
+  });
 }
 
 async function finishLogin() {
