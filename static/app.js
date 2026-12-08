@@ -153,7 +153,7 @@ function checkAuthResponse(res) {
   }
   if (isProxyLoginResponse(res)) {
     // Token NICHT löschen – nur die Proxy-Anmeldung ist abgelaufen.
-    const err = new Error("Anmeldung abgelaufen – bitte die Seite neu laden und erneut anmelden.");
+    const err = new Error("Deine Anmeldung ist abgelaufen. Lade die Seite neu und melde dich erneut an.");
     err.code = "reauth";
     throw err;
   }
@@ -338,8 +338,7 @@ async function deleteNote(id) {
 async function createAttachment(vehicleId, file, { serviceId = null, noteId = null, isVehicleImage = false, title: providedTitle = null } = {}) {
   if (!file) return null;
 
-  const enteredTitle = providedTitle == null ? window.prompt("Titel für diese Datei:", file.name || "Datei") : providedTitle;
-  const title = (enteredTitle || file.name || "Datei").trim() || file.name || "Datei";
+  const title = String(providedTitle ?? defaultFileTitle(file)).trim() || defaultFileTitle(file);
 
   const tempId = makeTempId("attachment");
   const record = {
@@ -495,11 +494,11 @@ async function openImageViewer(id) {
     modal.innerHTML = `
       <div class="image-viewer-backdrop" data-action="close-image-viewer"></div>
       <div class="image-viewer-panel" role="dialog" aria-modal="true">
-        <button type="button" class="image-viewer-close" data-action="close-image-viewer" aria-label="Schließen">✕</button>
+        <button type="button" class="image-viewer-close" data-action="close-image-viewer" aria-label="Schließen">${icon("x", 22, 2)}</button>
         <img id="image-viewer-img" alt="">
         <div class="image-viewer-footer">
           <span id="image-viewer-name"></span>
-          <button type="button" class="btn btn-danger" id="image-viewer-delete">🗑️ Löschen</button>
+          <button type="button" class="btn btn-sm" id="image-viewer-delete">Löschen</button>
         </div>
       </div>`;
     document.body.appendChild(modal);
@@ -550,10 +549,15 @@ async function hydrateAttachmentImages() {
   }));
 }
 
-function attachmentIcon(a) {
-  if ((a.mime_type || "").startsWith("image/")) return "🖼️";
-  if (a.mime_type === "application/pdf") return "📕";
-  return "📄";
+function attachmentIcon(a, size = 20) {
+  return icon((a.mime_type || "").startsWith("image/") ? "image" : "file", size, 1.7);
+}
+
+// Dateiname ohne Endung als Titel, z.B. „Rechnung_2026.pdf“ → „Rechnung_2026“.
+function defaultFileTitle(file) {
+  const name = file?.name || "Datei";
+  const dot = name.lastIndexOf(".");
+  return (dot > 0 ? name.slice(0, dot) : name) || "Datei";
 }
 
 function formatFileSize(bytes) {
@@ -563,11 +567,9 @@ function formatFileSize(bytes) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function attachmentPreviewHtml(a, extraClass = "") {
-  const isImage = (a.mime_type || "").startsWith("image/");
+function attachmentPreviewHtml(a) {
   const title = a.title || a.filename;
-  if (!isImage) return `<div class="attachment-file ${extraClass}"><span class="attachment-file-icon">${attachmentIcon(a)}</span><div><strong>${escapeHtml(title)}</strong><small>${formatFileSize(a.file_size)}</small></div></div>`;
-  return `<div class="attachment-image ${extraClass}" data-action="view-image" data-id="${escapeHtml(a.id)}" role="button" tabindex="0" title="Bild vergrößern"><img data-attachment-id="${escapeHtml(a.id)}" alt="${escapeHtml(title)}" loading="lazy"><div class="attachment-image-name">${escapeHtml(title)}</div></div>`;
+  return `<button type="button" class="gallery-item" data-action="view-image" data-id="${escapeHtml(a.id)}" aria-label="${escapeHtml(title)} vergrößern"><img data-attachment-id="${escapeHtml(a.id)}" alt="${escapeHtml(title)}" loading="lazy"></button>`;
 }
 
 function attachmentsForTarget(attachments, { serviceId = null, noteId = null } = {}) {
@@ -877,45 +879,104 @@ window.addEventListener("hashchange", renderCurrentRoute);
 // ---------- Gemeinsame Bausteine ----------
 
 function offlineBannerHtml() {
-  return `<div id="offline-banner" class="offline-banner" style="display:${navigator.onLine ? "none" : "block"}">
-    📴 Offline – Änderungen werden gespeichert und synchronisiert, sobald wieder Verbindung besteht.
+  return `<div id="offline-banner" class="offline-banner" style="display:${navigator.onLine ? "none" : "flex"}">
+    ${icon("offline", 16, 2)}<span>Offline. Änderungen werden übertragen, sobald du wieder verbunden bist.</span>
   </div>`;
 }
 
-function topbarHtml({ backHref = null, title, icon = "🚗", rightHref = "#/settings", rightIcon = "gear" } = {}) {
-  const backBtn = backHref
-    ? `<a href="${backHref}" class="icon-btn" aria-label="Zurück" title="Zurück">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M15 6l-6 6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </a>`
-    : `<span class="topbar-spacer"></span>`;
+// Kopfzeile im Stil einer nativen App:
+// links „Zurück“ bzw. die Wortmarke, Mitte der Titel, rechts eine Aktion.
+// staticTitle: Titel immer zeigen (Formulare); sonst erscheint er beim Scrollen,
+// weil die Seite selbst eine große Überschrift hat.
+function topbarHtml({ backHref = null, backLabel = "Zurück", title = "", staticTitle = false, right = null, home = false } = {}) {
+  const left = home
+    ? `<span class="wordmark"><img src="/static/icons/icon-192.png" alt="">ServicePlan</span>`
+    : backHref
+      ? `<a href="${backHref}" class="nav-btn nav-btn-back" aria-label="${escapeHtml(backLabel)}">${icon("back", 22, 2.2)}<span>${escapeHtml(backLabel)}</span></a>`
+      : "";
 
-  const rightBtn = rightHref
-    ? `<a href="${rightHref}" class="icon-btn" aria-label="Einstellungen" title="Einstellungen" style="position:relative;">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M19.4 13.5c.04-.33.06-.66.06-1s-.02-.67-.06-1l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.6 7.6 0 0 0-1.73-1l-.36-2.54a.5.5 0 0 0-.5-.43h-3.84a.5.5 0 0 0-.5.43l-.36 2.54c-.63.24-1.21.58-1.73 1l-2.39-.96a.5.5 0 0 0-.6.22L2.65 9.28a.5.5 0 0 0 .12.64L4.8 11.5c-.04.33-.06.66-.06 1s.02.67.06 1l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.4.31.6.22l2.39-.96c.52.42 1.1.76 1.73 1l.36 2.54c.05.25.26.43.5.43h3.84c.24 0 .45-.18.5-.43l.36-2.54c.63-.24 1.21-.58 1.73-1l2.39.96c.22.09.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64L19.4 13.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-        </svg>
-        <span id="pending-badge" class="pending-badge" style="display:none;"></span>
-      </a>`
-    : `<span class="topbar-spacer"></span>`;
+  const settingsBtn = `<a href="#/settings" class="nav-btn" aria-label="Einstellungen" title="Einstellungen">
+      ${icon("gear", 22, 1.7)}
+      <span id="pending-badge" class="pending-badge" style="display:none;"></span>
+    </a>`;
 
   return `<header class="topbar">
     <div class="topbar-inner">
-      ${backBtn}
-      <div class="brand">
-        <img class="brand-logo" src="/static/icons/icon-192.png" alt="ServicePlan">
-        <h1>${escapeHtml(title)}</h1>
-      </div>
-      ${rightBtn}
+      <div class="topbar-left">${left}</div>
+      <div class="topbar-title ${staticTitle ? "is-static" : ""}">${escapeHtml(title)}</div>
+      <div class="topbar-right">${right === "settings" ? settingsBtn : (right || "")}</div>
     </div>
   </header>`;
 }
 
-const iconPencil = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 20h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
-const iconTrash = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 7h16M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m2 0-.8 12a2 2 0 0 1-2 1.9H8.8a2 2 0 0 1-2-1.9L6 7h12Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const iconPlus = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+// ---------- Icons ----------
+// Eine einheitliche Strich-Icon-Familie (24er Raster, 1,8 px Linie).
+
+const ICON_PATHS = {
+  plus: `<path d="M12 5v14M5 12h14"/>`,
+  back: `<path d="m15 5-7 7 7 7"/>`,
+  chevron: `<path d="m9 6 6 6-6 6"/>`,
+  gear: `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>`,
+  pencil: `<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>`,
+  trash: `<path d="M4 7h16M10 11v6M14 11v6M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7M6 7l1 12.2A2 2 0 0 0 9 21h6a2 2 0 0 0 2-1.8L18 7"/>`,
+  camera: `<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.3l1.6-2.4A1.5 1.5 0 0 1 9.6 4h4.8a1.5 1.5 0 0 1 1.2.6L17.2 7h2.3A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z"/><circle cx="12" cy="13" r="3.5"/>`,
+  image: `<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-9 9"/>`,
+  file: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>`,
+  shield: `<path d="M12 3 5 6v5.5c0 4.3 2.9 8 7 9.5 4.1-1.5 7-5.2 7-9.5V6Z"/><path d="m9 12 2 2 4-4"/>`,
+  wrench: `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94Z"/>`,
+  car: `<path d="M5 11.5 6.6 7a2 2 0 0 1 1.9-1.4h7a2 2 0 0 1 1.9 1.4l1.6 4.5"/><path d="M4 11.5h16a1 1 0 0 1 1 1V16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3.5a1 1 0 0 1 1-1ZM6 17v2M18 17v2"/><circle cx="7.5" cy="14.2" r=".9"/><circle cx="16.5" cy="14.2" r=".9"/>`,
+  check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
+  checkCircle: `<circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/>`,
+  alert: `<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>`,
+  clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
+  offline: `<path d="m3 3 18 18M8.5 16.5a5 5 0 0 1 7 0M5 12.6a10 10 0 0 1 4.2-2.4M19 12.6a10 10 0 0 0-2.1-1.5M2 8.8a15 15 0 0 1 4.3-2.6M22 8.8A15 15 0 0 0 11 5M12 20h.01"/>`,
+  x: `<path d="M6 6l12 12M18 6 6 18"/>`,
+  note: `<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3h11A1.5 1.5 0 0 1 19 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5Z"/><path d="M9 8h6M9 12h6M9 16h3"/>`,
+  paperclip: `<path d="m20.5 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>`,
+  next: `<path d="M5 12h14M13 6l6 6-6 6"/>`
+};
+
+function icon(name, size = 20, stroke = 1.8) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+}
+
+const iconPencil = icon("pencil", 18);
+const iconTrash = icon("trash", 18);
+const iconPlus = icon("plus", 20, 2.2);
+
+// ---------- Zahlen ----------
+
+const numberFmt = new Intl.NumberFormat("de-DE");
+const formatNumber = value => numberFmt.format(Number(value));
+const formatKmShort = value => (value === null || value === undefined || value === "") ? "" : `${formatNumber(value)} km`;
+const euroRound = value => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(Number(value || 0));
+
+// ---------- Kurze Rückmeldung (Toast) ----------
+
+function toast(text) {
+  let host = document.getElementById("toast-host");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "toast-host";
+    host.className = "toast-host";
+    host.setAttribute("aria-live", "polite");
+    document.body.appendChild(host);
+  }
+  host.innerHTML = `<div class="toast">${escapeHtml(text)}</div>`;
+  const el = host.firstElementChild;
+  requestAnimationFrame(() => el.classList.add("show"));
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => {
+    el.classList.remove("show");
+    setTimeout(() => { if (el.parentNode) el.remove(); }, 300);
+  }, 2600);
+}
+
+// Kopfzeile bekommt beim Scrollen eine Trennlinie und zeigt den Titel.
+window.addEventListener("scroll", () => {
+  const bar = document.querySelector(".topbar");
+  if (bar) bar.classList.toggle("is-scrolled", window.scrollY > 24);
+}, { passive: true });
 
 // ---------- Anmeldung ----------
 
@@ -940,49 +1001,39 @@ function setAccount(account) {
 }
 
 function renderTokenScreen() {
-  return `<main class="container container-narrow login-page">
-    <div class="login-brand">
-      <img class="login-logo" src="/static/icons/icon-192.png" alt="ServicePlan">
-      <h1>ServicePlanAPP</h1>
+  return `<main class="auth">
+    <div class="auth-brand">
+      <img src="/static/icons/icon-192.png" alt="">
+      <h1>ServicePlan</h1>
+      <p>Melde dich an, um dieses Gerät mit deinem Server zu verbinden.</p>
     </div>
-    <p class="subtitle" style="text-align:center; margin-bottom:20px;">
-      Anmelden, um dieses Gerät mit deinem Server zu verbinden
-    </p>
     <div id="token-message"></div>
-    <form id="login-form" class="form-card">
-      <div class="form-section">
-        <div class="field">
-          <label for="login-username">Benutzername</label>
-          <input id="login-username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
-        </div>
-        <div class="field">
-          <label for="login-password">Passwort</label>
-          <input id="login-password" type="password" name="password" autocomplete="current-password" required>
-        </div>
-        <div class="field">
-          <label for="login-device">Name dieses Geräts</label>
-          <input id="login-device" type="text" name="device_name" maxlength="100" value="${escapeHtml(guessDeviceName())}">
-          <p class="field-hint">Erscheint in den Einstellungen unter „Angemeldete Geräte“.</p>
-        </div>
+    <form id="login-form">
+      <div class="field">
+        <label for="login-username">Benutzername</label>
+        <input id="login-username" type="text" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus>
       </div>
-      <div class="form-buttons">
-        <button type="submit" class="btn btn-primary">Anmelden</button>
+      <div class="field">
+        <label for="login-password">Passwort</label>
+        <input id="login-password" type="password" name="password" autocomplete="current-password" required>
       </div>
+      <div class="field">
+        <label for="login-device">Name dieses Geräts</label>
+        <input id="login-device" type="text" name="device_name" maxlength="100" value="${escapeHtml(guessDeviceName())}">
+        <p class="field-hint">So erscheint das Gerät später unter „Angemeldete Geräte“.</p>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Anmelden</button>
     </form>
 
-    <details class="login-token-details">
-      <summary>Stattdessen mit Geräte-Token verbinden (Notfallzugang)</summary>
-      <form id="token-form" class="form-card">
-        <div class="form-section">
-          <div class="field">
-            <label for="token-input">Geräte-Token</label>
-            <input id="token-input" type="password" name="token" autocomplete="off" required>
-            <p class="field-hint">Steht auf dem Server in <code>/etc/serviceplan.env</code> (Teil nach dem <code>=</code>).</p>
-          </div>
+    <details class="auth-alt">
+      <summary>Mit Geräte-Token verbinden (Notfallzugang)</summary>
+      <form id="token-form">
+        <div class="field">
+          <label for="token-input">Geräte-Token</label>
+          <input id="token-input" type="password" name="token" autocomplete="off" required>
+          <p class="field-hint">Steht auf dem Server in <code>/etc/serviceplan.env</code>, der Teil nach dem <code>=</code>.</p>
         </div>
-        <div class="form-buttons">
-          <button type="submit" class="btn btn-secondary">Mit Token verbinden</button>
-        </div>
+        <button type="submit" class="btn btn-secondary btn-block">Mit Token verbinden</button>
       </form>
     </details>
   </main>`;
@@ -1007,44 +1058,38 @@ async function needsFirstSetup() {
 }
 
 function renderSetupScreen() {
-  return `<main class="container container-narrow login-page">
-    <div class="login-brand">
-      <img class="login-logo" src="/static/icons/icon-192.png" alt="ServicePlan">
-      <h1>Willkommen bei ServicePlanAPP</h1>
+  return `<main class="auth">
+    <div class="auth-brand">
+      <img src="/static/icons/icon-192.png" alt="">
+      <h1>ServicePlan einrichten</h1>
+      <p>Lege das erste Konto an. Es wird Administrator und kann später weitere Personen hinzufügen.</p>
     </div>
-    <p class="subtitle" style="text-align:center; margin-bottom:20px;">
-      Ersteinrichtung: Lege den ersten Benutzer an. Er wird Administrator und kann später weitere Benutzer anlegen.
-    </p>
     <div id="setup-message"></div>
-    <form id="setup-form" class="form-card">
-      <div class="form-section">
-        <div class="field">
-          <label for="setup-code">Einrichtungs-Code</label>
-          <input id="setup-code" type="password" name="setup_code" autocomplete="off" required autofocus>
-          <p class="field-hint">Das ist das Geräte-Token vom Server. Anzeigen mit:<br><code>sudo grep SERVICEPLAN_API_TOKEN /etc/serviceplan.env</code><br>(der Teil nach dem <code>=</code>)</p>
-        </div>
-        <div class="field">
-          <label for="setup-username">Benutzername</label>
-          <input id="setup-username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="50">
-          <p class="field-hint">3–50 Zeichen: Kleinbuchstaben, Ziffern, Punkt, Binde- und Unterstrich.</p>
-        </div>
-        <div class="field">
-          <label for="setup-password">Passwort</label>
-          <input id="setup-password" type="password" name="password" autocomplete="new-password" required minlength="10" maxlength="200">
-          <p class="field-hint">Mindestens 10 Zeichen.</p>
-        </div>
-        <div class="field">
-          <label for="setup-password2">Passwort wiederholen</label>
-          <input id="setup-password2" type="password" name="password2" autocomplete="new-password" required>
-        </div>
-        <div class="field">
-          <label for="setup-device">Name dieses Geräts</label>
-          <input id="setup-device" type="text" name="device_name" maxlength="100" value="${escapeHtml(guessDeviceName())}">
-        </div>
+    <form id="setup-form">
+      <div class="field">
+        <label for="setup-code">Einrichtungs-Code</label>
+        <input id="setup-code" type="password" name="setup_code" autocomplete="off" required autofocus>
+        <p class="field-hint">Das Geräte-Token vom Server. Anzeigen mit <code>sudo grep SERVICEPLAN_API_TOKEN /etc/serviceplan.env</code>, der Teil nach dem <code>=</code>.</p>
       </div>
-      <div class="form-buttons">
-        <button type="submit" class="btn btn-primary">Administrator anlegen</button>
+      <div class="field">
+        <label for="setup-username">Benutzername</label>
+        <input id="setup-username" type="text" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required minlength="3" maxlength="50">
+        <p class="field-hint">3 bis 50 Zeichen: Kleinbuchstaben, Ziffern, Punkt, Binde- und Unterstrich.</p>
       </div>
+      <div class="field">
+        <label for="setup-password">Passwort</label>
+        <input id="setup-password" type="password" name="password" autocomplete="new-password" required minlength="10" maxlength="200">
+        <p class="field-hint">Mindestens 10 Zeichen.</p>
+      </div>
+      <div class="field">
+        <label for="setup-password2">Passwort wiederholen</label>
+        <input id="setup-password2" type="password" name="password2" autocomplete="new-password" required>
+      </div>
+      <div class="field">
+        <label for="setup-device">Name dieses Geräts</label>
+        <input id="setup-device" type="text" name="device_name" maxlength="100" value="${escapeHtml(guessDeviceName())}">
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Konto anlegen</button>
     </form>
   </main>`;
 }
@@ -1074,7 +1119,7 @@ function bindSetupScreen() {
           device_name: raw.device_name
         })
       });
-      if (isProxyLoginResponse(res)) throw new Error("Anmeldung am vorgeschalteten Login abgelaufen – bitte Seite neu laden.");
+      if (isProxyLoginResponse(res)) throw new Error("Die Anmeldung am vorgeschalteten Login ist abgelaufen. Bitte lade die Seite neu.");
       const data = await res.json().catch(() => ({}));
       if (res.status === 409) {
         // Jemand anderes hat die Einrichtung schon abgeschlossen → normale Anmeldung.
@@ -1116,7 +1161,7 @@ function bindTokenScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: raw.username.trim(), password: raw.password, device_name: raw.device_name })
       });
-      if (isProxyLoginResponse(res)) throw new Error("Anmeldung am vorgeschalteten Login abgelaufen – bitte Seite neu laden.");
+      if (isProxyLoginResponse(res)) throw new Error("Die Anmeldung am vorgeschalteten Login ist abgelaufen. Bitte lade die Seite neu.");
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
       localStorage.setItem("apiToken", data.token);
@@ -1147,10 +1192,11 @@ function bindTokenScreen() {
 // ---------- Fehleransicht ----------
 
 function renderErrorView(err) {
-  return `<main class="container container-narrow">
-    <div class="empty-state">
-      <div class="empty-icon">⚠️</div>
-      <h3>Etwas ist schiefgelaufen</h3>
+  return `${topbarHtml({ backHref: "#/", backLabel: "Fahrzeuge" })}
+  <main class="page">
+    <div class="empty">
+      <div class="empty-mark">${icon("alert", 26)}</div>
+      <h2>Das hat nicht geklappt</h2>
       <p>${escapeHtml(err.message || String(err))}</p>
       <a href="#/" class="btn btn-primary">Zur Übersicht</a>
     </div>
@@ -1208,9 +1254,11 @@ function dateDueStatus(iso, soonDays) {
   const days = daysUntil(iso);
   const status = days < 0 ? "overdue" : days <= soonDays ? "soon" : "ok";
   let text;
-  if (days < 0) text = `seit ${-days} Tag${days === -1 ? "" : "en"} überfällig`;
-  else if (days === 0) text = "heute fällig";
-  else text = `in ${days} Tag${days === 1 ? "" : "en"}`;
+  if (days < 0) text = `seit ${-days} Tag${days === -1 ? "" : "en"}`;
+  else if (days === 0) text = "heute";
+  else if (days === 1) text = "morgen";
+  else if (days < 60) text = `in ${days} Tagen`;
+  else text = `in ${Math.round(days / 30.4)} Monaten`;
   return { status, days, text };
 }
 
@@ -1237,14 +1285,15 @@ function worstStatus(statuses) {
 // Ermittelt alle anstehenden Termine eines Fahrzeugs.
 // Pro Wartungsart zählt nur die jüngste Wartung mit Angabe zur nächsten Wartung,
 // ältere Vorgaben sind damit erledigt.
+// Jeder Termin hat „target“ (wann genau) und „when“ (wie lange noch, kurz).
 function computeDueItems(vehicle, services, settings = getDueSettings()) {
   const items = [];
 
   if (vehicle.hu_due_date) {
     const d = dateDueStatus(huEndOfMonth(vehicle.hu_due_date), settings.due_soon_days_hu);
     items.push({
-      vehicle, kind: "hu", title: "HU / TÜV", status: d.status,
-      detail: `bis ${formatMonthYear(vehicle.hu_due_date)} · ${d.text}`,
+      vehicle, kind: "hu", title: "Hauptuntersuchung", status: d.status,
+      target: `HU bis ${formatMonthYear(vehicle.hu_due_date)}`, when: d.text,
       sortKey: d.days
     });
   }
@@ -1260,14 +1309,10 @@ function computeDueItems(vehicle, services, settings = getDueSettings()) {
 
   for (const [type, s] of latestByType) {
     const parts = [];
-    const statuses = [];
-    let sortKey = Infinity;
 
     if (s.next_service_date) {
       const d = dateDueStatus(s.next_service_date, settings.due_soon_days);
-      statuses.push(d.status);
-      parts.push(`${formatDateDisplay(s.next_service_date)} · ${d.text}`);
-      sortKey = Math.min(sortKey, d.days);
+      parts.push({ status: d.status, when: d.text, target: `am ${formatDateDisplay(s.next_service_date)}`, key: d.days });
     }
 
     if (s.next_service_mileage) {
@@ -1275,21 +1320,23 @@ function computeDueItems(vehicle, services, settings = getDueSettings()) {
       if (vehicle.mileage != null && vehicle.mileage !== "") {
         const remaining = target - Number(vehicle.mileage);
         const status = remaining <= 0 ? "overdue" : remaining <= settings.due_soon_km ? "soon" : "ok";
-        statuses.push(status);
-        parts.push(remaining <= 0
-          ? `bei ${formatKm(target)} · ${formatKm(-remaining)} drüber`
-          : `bei ${formatKm(target)} · noch ${formatKm(remaining)}`);
-        // grobe Umrechnung, damit km-Termine sinnvoll zwischen Datums-Terminen einsortiert werden
-        sortKey = Math.min(sortKey, remaining / 50);
+        parts.push({
+          status,
+          when: remaining <= 0 ? `${formatKm(-remaining)} drüber` : `noch ${formatKm(remaining)}`,
+          target: `bei ${formatKm(target)}`,
+          // grobe Umrechnung, damit km-Termine sinnvoll zwischen Datums-Terminen einsortiert werden
+          key: remaining / 50
+        });
       } else {
-        statuses.push("ok");
-        parts.push(`bei ${formatKm(target)}`);
+        parts.push({ status: "ok", when: "", target: `bei ${formatKm(target)}`, key: Infinity });
       }
     }
 
+    const lead = [...parts].sort((a, b) => DUE_RANK[a.status] - DUE_RANK[b.status] || a.key - b.key)[0];
     items.push({
       vehicle, kind: "service", serviceId: s.id, title: type,
-      status: worstStatus(statuses), detail: parts.join(" · "), sortKey
+      status: lead.status, when: lead.when, target: parts.map(p => p.target).join(" oder "),
+      sortKey: lead.key
     });
   }
 
@@ -1299,15 +1346,18 @@ function computeDueItems(vehicle, services, settings = getDueSettings()) {
 const DUE_LABELS = { overdue: "Überfällig", soon: "Bald fällig", ok: "OK" };
 
 function dueRowHtml(item, { showVehicle = false } = {}) {
-  const icon = item.kind === "hu" ? "🛡️" : "🔧";
   const href = item.kind === "hu" ? `#/vehicle/${item.vehicle.id}/edit` : `#/vehicle/${item.vehicle.id}`;
-  return `<a class="due-row due-${item.status}" href="${href}">
-    <span class="due-icon">${icon}</span>
-    <span class="due-main">
-      <span class="due-title">${showVehicle ? `${escapeHtml(item.vehicle.name)} – ` : ""}${escapeHtml(item.title)}</span>
-      <span class="due-detail">${escapeHtml(item.detail)}</span>
+  const sub = showVehicle ? `${item.vehicle.name} · ${item.target}` : item.target;
+  return `<a class="row" href="${href}">
+    <span class="due-lead due-${item.status}" aria-hidden="true"></span>
+    <span class="row-main">
+      <span class="row-title">${escapeHtml(item.title)}</span>
+      <span class="row-sub">${escapeHtml(sub)}</span>
     </span>
-    <span class="due-badge">${DUE_LABELS[item.status]}</span>
+    <span class="row-end">
+      <span class="status-text status-${item.status}">${escapeHtml(item.when || DUE_LABELS[item.status])}</span>
+      <span class="sr-only">${DUE_LABELS[item.status]}</span>
+    </span>
   </a>`;
 }
 
@@ -1325,74 +1375,110 @@ async function renderVehicleListView() {
     .filter(i => i.status !== "ok")
     .sort((a, b) => DUE_RANK[a.status] - DUE_RANK[b.status] || a.sortKey - b.sortKey);
 
-  const vehicleBadge = (v) => {
-    const items = dueByVehicle.get(String(v.id)) || [];
+  const vehicleStatus = (v) => {
+    const items = (dueByVehicle.get(String(v.id)) || []).filter(i => i.status !== "ok");
     if (!items.length) return "";
     const status = worstStatus(items.map(i => i.status));
     const count = items.filter(i => i.status === status).length;
-    const label = status === "ok" ? "Alles OK" : `${count}× ${DUE_LABELS[status].toLowerCase()}`;
-    return `<span class="due-pill due-${status}">${label}</span>`;
+    const label = status === "overdue" ? (count > 1 ? `${count} überfällig` : "Überfällig") : (count > 1 ? `${count} bald fällig` : "Bald fällig");
+    return `<span class="status-inline status-${status}"><span class="dot dot-${status}" aria-hidden="true"></span>${label}</span>`;
   };
 
   const dueSection = vehicles.length ? `
-      <section class="card due-overview">
-        <div class="service-header"><h2 class="card-title">Was ist fällig?</h2></div>
-        ${pendingDue.length
-          ? `<div class="due-list">${pendingDue.map(i => dueRowHtml(i, { showVehicle: true })).join("")}</div>`
-          : `<p class="empty-hint due-all-ok">✅ Aktuell ist nichts überfällig oder bald fällig.</p>`}
-      </section>` : "";
-
-  const cards = vehicles.map(v => `
-    <a class="vehicle-card" href="#/vehicle/${v.id}">
-      <div class="vehicle-card-header">
-        <div class="vehicle-avatar">${v.photo_attachment_id ? `<img data-attachment-id="${escapeHtml(v.photo_attachment_id)}" alt="${escapeHtml(v.name)}">` : "🚘"}</div>
-        <div class="vehicle-title">
-          <h3>${escapeHtml(v.name)}</h3>
-          <p class="vehicle-sub">${escapeHtml(v.brand || "")} ${escapeHtml(v.model || "")}</p>
-        </div>
-        ${vehicleBadge(v)}
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">Anstehend</h2>
       </div>
-      ${(v.engine || v.year || v.mileage) ? `
-      <div class="vehicle-meta">
-        ${v.engine ? `<span class="chip">🔧 ${escapeHtml(v.engine)}</span>` : ""}
-        ${v.year ? `<span class="chip">📅 ${escapeHtml(v.year)}</span>` : ""}
-        ${v.mileage ? `<span class="chip">📏 ${escapeHtml(v.mileage)} km</span>` : ""}
-      </div>` : ""}
-      <span class="vehicle-arrow">Fahrzeug öffnen
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      ${pendingDue.length
+        ? `<div class="group">${pendingDue.map(i => dueRowHtml(i, { showVehicle: true })).join("")}</div>`
+        : `<div class="calm">${icon("checkCircle", 22)}<span>Alles erledigt. In nächster Zeit ist nichts fällig.</span></div>`}
+    </section>` : "";
+
+  const rows = vehicles.map(v => {
+    const desc = [[v.brand, v.model].filter(Boolean).join(" "), v.year].filter(Boolean).join(" · ");
+    const meta = [v.mileage != null && v.mileage !== "" ? formatKmShort(v.mileage) : "", v.license_plate || ""].filter(Boolean).join(" · ");
+    const status = vehicleStatus(v);
+    return `<a class="row vehicle-row has-lead" href="#/vehicle/${v.id}">
+      <span class="thumb">${v.photo_attachment_id ? `<img data-attachment-id="${escapeHtml(v.photo_attachment_id)}" alt="">` : icon("car", 26, 1.5)}</span>
+      <span class="row-main">
+        <span class="row-title">${escapeHtml(v.name)}</span>
+        ${desc ? `<span class="row-sub">${escapeHtml(desc)}</span>` : ""}
+        ${(meta || status) ? `<span class="row-sub num">${status}${status && meta ? " · " : ""}${escapeHtml(meta)}</span>` : ""}
       </span>
-    </a>
-  `).join("");
+      <span class="row-end"><span class="row-chevron">${icon("chevron", 18, 2)}</span></span>
+    </a>`;
+  }).join("");
 
   return `${offlineBannerHtml()}
-    ${topbarHtml({ title: "ServicePlanAPP" })}
-    <main class="container">
-      <section class="page-head">
+    ${topbarHtml({ home: true, right: "settings" })}
+    <main class="page">
+      <header class="page-header">
         <div>
-          <h2>Meine Fahrzeuge</h2>
-          <p class="subtitle">${vehicles.length ? vehicles.length + " Fahrzeug" + (vehicles.length !== 1 ? "e" : "") : "Noch keine Fahrzeuge"}</p>
+          <h1 class="page-title">Fahrzeuge</h1>
+          ${vehicles.length ? `<p class="page-sub">${vehicles.length === 1 ? "1 Fahrzeug" : `${vehicles.length} Fahrzeuge`}${pendingDue.length ? ` · ${pendingDue.length} ${pendingDue.length === 1 ? "Termin steht" : "Termine stehen"} an` : ""}</p>` : ""}
         </div>
-        <a class="btn btn-primary" href="#/vehicle/add">${iconPlus} Fahrzeug hinzufügen</a>
-      </section>
+        ${vehicles.length ? `<a class="btn btn-primary btn-icon-only" href="#/vehicle/add" aria-label="Fahrzeug hinzufügen" title="Fahrzeug hinzufügen">${iconPlus}</a>` : ""}
+      </header>
 
-      ${dueSection}
-
-      ${vehicles.length ? `<div class="vehicle-grid">${cards}</div>` : `
-        <div class="empty-state">
-          <div class="empty-icon">🚗</div>
-          <h3>Noch keine Fahrzeuge vorhanden</h3>
-          <p>Füge dein erstes Fahrzeug hinzu, um mit der Wartungsplanung zu starten.</p>
-          <a class="btn btn-primary" href="#/vehicle/add">${iconPlus} Fahrzeug hinzufügen</a>
-        </div>
-      `}
+      ${vehicles.length ? `
+        ${dueSection}
+        <section class="section">
+          <div class="section-head"><h2 class="section-title">Garage</h2></div>
+          <div class="group">${rows}</div>
+        </section>` : `
+        <div class="empty">
+          <div class="empty-mark">${icon("car", 28, 1.6)}</div>
+          <h2>Noch keine Fahrzeuge</h2>
+          <p>Leg dein erstes Fahrzeug an. Danach trägst du Wartungen ein und siehst hier, was als Nächstes fällig ist.</p>
+          <a class="btn btn-primary" href="#/vehicle/add">${iconPlus} Fahrzeug anlegen</a>
+        </div>`}
     </main>`;
 }
 
 // ---------- Fahrzeug-Detail ----------
 
+const WORK_LABELS = {
+  engine_oil: "Motoröl", oil_filter: "Ölfilter", spark_plugs: "Zündkerzen",
+  air_filter: "Luftfilter", cabin_filter: "Pollenfilter", timing_belt: "Zahnriemen",
+  brake_fluid: "Bremsflüssigkeit", coolant: "Kühlmittel", transmission_oil: "Getriebeöl"
+};
+
+const DOCUMENT_ACCEPT = ".pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain";
+
+// Drei gleich große Tasten: Kamera, Galerie, Dokument.
+function uploadBarHtml(prefix, { multiple = true } = {}) {
+  const m = multiple ? "multiple" : "";
+  return `<div class="upload-bar">
+    <label class="btn btn-tinted btn-sm">${icon("camera", 18)}<span>Kamera</span><input id="${prefix}-camera" type="file" accept="image/*" capture="environment" ${m} hidden></label>
+    <label class="btn btn-tinted btn-sm">${icon("image", 18)}<span>Fotos</span><input id="${prefix}-images" type="file" accept="image/*" ${m} hidden></label>
+    <label class="btn btn-tinted btn-sm">${icon("file", 18)}<span>Dokument</span><input id="${prefix}-documents" type="file" accept="${DOCUMENT_ACCEPT}" ${m} hidden></label>
+  </div>`;
+}
+
+function fileRowHtml(a) {
+  return `<div class="file-row">
+    <button type="button" class="file-open" data-action="open-attachment" data-id="${escapeHtml(a.id)}">
+      <span class="file-icon">${attachmentIcon(a)}</span>
+      <span class="file-name">${escapeHtml(a.title || a.filename)}</span>
+      <span class="file-size">${formatFileSize(a.file_size)}</span>
+    </button>
+    <button type="button" class="tool-btn tool-btn-danger" data-action="delete-attachment" data-id="${escapeHtml(a.id)}" aria-label="${escapeHtml(a.title || a.filename)} löschen" title="Löschen">${iconTrash}</button>
+  </div>`;
+}
+
+function linkedFilesHtml(items) {
+  if (!items.length) return "";
+  const images = items.filter(a => (a.mime_type || "").startsWith("image/"));
+  const docs = items.filter(a => !(a.mime_type || "").startsWith("image/"));
+  return `<div class="attachments">
+    ${images.length ? `<div class="gallery">${images.map(a => attachmentPreviewHtml(a)).join("")}</div>` : ""}
+    ${docs.map(fileRowHtml).join("")}
+  </div>`;
+}
+
 async function renderVehicleDetailView(vehicleId) {
   const vehicle = await idbGetById("vehicles", vehicleId);
-  if (!vehicle) return renderErrorView(new Error("Fahrzeug nicht gefunden."));
+  if (!vehicle) return renderErrorView(new Error("Dieses Fahrzeug gibt es nicht mehr. Vielleicht wurde es auf einem anderen Gerät gelöscht."));
 
   const services = (await idbGetAll("services"))
     .filter(s => idEq(s.vehicle_id, vehicleId))
@@ -1404,131 +1490,147 @@ async function renderVehicleDetailView(vehicleId) {
     .filter(a => idEq(a.vehicle_id, vehicleId))
     .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
 
-  const infoItem = (label, value) => `
-    <div class="info-item">
-      <span class="info-label">${label}</span>
-      <span class="info-value">${escapeHtml(value ?? "–")}</span>
-    </div>`;
-
   const vehiclePhoto = vehicle.photo_attachment_id
     ? attachments.find(a => idEq(a.id, vehicle.photo_attachment_id))
     : null;
 
   const galleryAttachments = attachments.filter(a => !a.is_vehicle_image && a.service_id == null && a.note_id == null);
-  const imageAttachments = galleryAttachments.filter(a => (a.mime_type || "").startsWith("image/"));
-  const documentAttachments = galleryAttachments.filter(a => !(a.mime_type || "").startsWith("image/"));
 
-  const attachmentDeleteButton = (a) => `<button type="button" class="icon-btn icon-btn-sm icon-btn-danger" data-action="delete-attachment" data-id="${escapeHtml(a.id)}" aria-label="Löschen" title="Löschen">${iconTrash}</button>`;
+  const kv = (label, value, { mono = false } = {}) => {
+    const empty = value === null || value === undefined || value === "";
+    return `<div class="row kv"><span class="kv-label">${label}</span><span class="kv-value ${mono && !empty ? "mono" : ""} ${empty ? "kv-empty" : ""}">${empty ? "Nicht angegeben" : escapeHtml(value)}</span></div>`;
+  };
 
-  const linkedAttachmentsHtml = (items) => items.length ? `<div class="attachment-list">${items.map(a => `
-    <div class="attachment-row">
-      <button type="button" class="attachment-open" data-action="open-attachment" data-id="${escapeHtml(a.id)}">
-        <div class="attachment-row-main">${attachmentIcon(a)}<span>${escapeHtml(a.title || a.filename)}</span><small>${formatFileSize(a.file_size)}</small></div>
-      </button>
-      <div class="card-icon-actions">
-        ${attachmentDeleteButton(a)}
-      </div>
-    </div>`).join("")}</div>` : "";
+  const desc = [[vehicle.brand, vehicle.model].filter(Boolean).join(" "), vehicle.engine, vehicle.year].filter(Boolean).join(" · ");
+  const hasMileage = vehicle.mileage != null && vehicle.mileage !== "";
+  const huItem = dueItems.find(i => i.kind === "hu");
 
-  const noteCards = notes.map(n => {
+  const noteEntries = notes.map(n => {
     const linked = attachmentsForTarget(attachments, { noteId: n.id });
-    return `<div class="card">
-      <div class="service-header">
-        <div>${n.title ? `<h3 class="service-date">${escapeHtml(n.title)}</h3>` : ""}</div>
-        <div class="card-icon-actions">
-          <a class="icon-btn icon-btn-sm" href="#/note/${n.id}/edit" aria-label="Bearbeiten" title="Bearbeiten">${iconPencil}</a>
-          <button type="button" class="icon-btn icon-btn-sm icon-btn-danger" data-action="delete-note" data-id="${n.id}" aria-label="Löschen" title="Löschen">${iconTrash}</button>
+    return `<article class="entry">
+      <div class="entry-head">
+        <div class="entry-main">
+          <h3 class="entry-title">${n.title ? escapeHtml(n.title) : "Notiz"}</h3>
+        </div>
+        <div class="entry-tools">
+          <a class="tool-btn" href="#/note/${n.id}/edit" aria-label="Notiz bearbeiten" title="Bearbeiten">${iconPencil}</a>
+          <button type="button" class="tool-btn tool-btn-danger" data-action="delete-note" data-id="${n.id}" aria-label="Notiz löschen" title="Löschen">${iconTrash}</button>
         </div>
       </div>
-      ${n.content ? `<p class="service-notes">${escapeHtml(n.content)}</p>` : ""}
-      ${linked.length ? `<div class="linked-attachments"><span class="attachment-label">📎 Anhänge</span>${linkedAttachmentsHtml(linked)}</div>` : ""}
-    </div>`;
+      ${n.content ? `<p class="entry-body">${escapeHtml(n.content)}</p>` : ""}
+      ${linkedFilesHtml(linked)}
+    </article>`;
   }).join("");
 
-  const serviceCards = services.map(s => {
-    const workLabels = {
-      engine_oil: "Motoröl", oil_filter: "Ölfilter", spark_plugs: "Zündkerzen",
-      air_filter: "Luftfilter", cabin_filter: "Pollenfilter", timing_belt: "Zahnriemen",
-      brake_fluid: "Bremsflüssigkeit", coolant: "Kühlmittel", transmission_oil: "Getriebeöl"
-    };
-    const tags = Object.entries(workLabels).filter(([key]) => s[key]).map(([, label]) => `<span class="chip">${label}</span>`).join("");
+  const serviceEntries = services.map(s => {
+    const work = Object.entries(WORK_LABELS).filter(([key]) => s[key]).map(([, label]) => label);
+    const meta = [formatDateDisplay(s.date), formatKmShort(s.mileage), s.workshop].filter(Boolean).join(" · ");
     const nextParts = [];
-    if (s.next_service_mileage) nextParts.push(`bei ${escapeHtml(s.next_service_mileage)} km`);
+    if (s.next_service_mileage) nextParts.push(`bei ${formatKm(s.next_service_mileage)}`);
     if (s.next_service_date) nextParts.push(`am ${formatDateDisplay(s.next_service_date)}`);
     const linked = attachmentsForTarget(attachments, { serviceId: s.id });
 
-    return `<article class="card service-item">
-      <div class="service-header">
-        <div>
-          <h3 class="service-date">${formatDateDisplay(s.date)}</h3>
-          ${s.mileage ? `<p class="subtitle subtitle-tight">${escapeHtml(s.mileage)} km</p>` : ""}
+    return `<article class="entry">
+      <div class="entry-head">
+        <div class="entry-main">
+          <h3 class="entry-title">${escapeHtml(s.service_type || "Wartung")}</h3>
         </div>
-        <div class="service-header-right">
-          ${s.service_type ? `<span class="chip chip-accent">${escapeHtml(s.service_type)}</span>` : ""}
-          <div class="card-icon-actions">
-            <a class="icon-btn icon-btn-sm" href="#/service/${s.id}/edit" aria-label="Bearbeiten" title="Bearbeiten">${iconPencil}</a>
-            <button type="button" class="icon-btn icon-btn-sm icon-btn-danger" data-action="delete-service" data-id="${s.id}" aria-label="Löschen" title="Löschen">${iconTrash}</button>
-          </div>
+        ${s.cost != null && s.cost !== "" ? `<span class="entry-amount">${euro(s.cost)}</span>` : ""}
+        <div class="entry-tools">
+          <a class="tool-btn" href="#/service/${s.id}/edit" aria-label="Wartung bearbeiten" title="Bearbeiten">${iconPencil}</a>
+          <button type="button" class="tool-btn tool-btn-danger" data-action="delete-service" data-id="${s.id}" aria-label="Wartung löschen" title="Löschen">${iconTrash}</button>
         </div>
       </div>
-      ${tags ? `<div class="tag-list">${tags}</div>` : ""}
-      ${(s.workshop || s.cost) ? `<div class="info-grid info-grid-compact">${s.workshop ? infoItem("Werkstatt", s.workshop) : ""}${s.cost ? infoItem("Kosten", s.cost + " €") : ""}</div>` : ""}
-      ${s.notes ? `<p class="service-notes">${escapeHtml(s.notes)}</p>` : ""}
-      ${linked.length ? `<div class="linked-attachments"><span class="attachment-label">📎 Anhänge</span>${linkedAttachmentsHtml(linked)}</div>` : ""}
-      ${nextParts.length ? `<div class="next-service"><span class="next-service-label">Nächste Wartung</span><span>${nextParts.join(" · ")}</span></div>` : ""}
+      <p class="entry-meta">${escapeHtml(meta)}</p>
+      ${work.length ? `<p class="entry-work">${escapeHtml(work.join(", "))}</p>` : ""}
+      ${s.notes ? `<p class="entry-body">${escapeHtml(s.notes)}</p>` : ""}
+      ${linkedFilesHtml(linked)}
+      ${nextParts.length ? `<p class="entry-next">${icon("next", 16)}<span>Nächster Termin <strong>${escapeHtml(nextParts.join(" oder "))}</strong></span></p>` : ""}
     </article>`;
   }).join("");
 
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: "#/", title: vehicle.name, icon: "🚘", rightHref: null })}
-    <main class="container container-narrow">
+    ${topbarHtml({ backHref: "#/", backLabel: "Fahrzeuge", title: vehicle.name, right: `<a href="#/vehicle/${vehicle.id}/edit" class="nav-btn nav-btn-text">Bearbeiten</a>` })}
+    <main class="page">
 
-      <section class="card vehicle-detail-hero">
-        <div class="vehicle-detail-photo">
-          ${vehiclePhoto ? `<img data-attachment-id="${escapeHtml(vehiclePhoto.id)}" alt="${escapeHtml(vehicle.name)}">` : `<span>🚘</span>`}
-        </div>
-        <div class="vehicle-detail-heading">
-          <h2>${escapeHtml(vehicle.name)}</h2>
-          <p class="subtitle">${escapeHtml([vehicle.brand, vehicle.model].filter(Boolean).join(" "))}</p>
-        </div>
-        <div class="card-icon-actions">
-          <a class="icon-btn icon-btn-sm" href="#/vehicle/${vehicle.id}/edit" aria-label="Bearbeiten" title="Bearbeiten">${iconPencil}</a>
-          <button type="button" class="icon-btn icon-btn-sm icon-btn-danger" data-action="delete-vehicle" data-id="${vehicle.id}" aria-label="Löschen" title="Löschen">${iconTrash}</button>
-        </div>
-      </section>
+      ${vehiclePhoto ? `<div class="vehicle-hero"><img data-attachment-id="${escapeHtml(vehiclePhoto.id)}" alt="${escapeHtml(vehicle.name)}"></div>` : ""}
 
-      <section class="card">
-        <div class="service-header"><h2 class="card-title">Fahrzeugdaten</h2></div>
-        <div class="info-grid">
-          ${infoItem("Marke", vehicle.brand)}${infoItem("Modell", vehicle.model)}${infoItem("Motor", vehicle.engine)}${infoItem("Baujahr", vehicle.year)}
-          ${infoItem("Farbe", vehicle.color)}${infoItem("Kennzeichen", vehicle.license_plate)}${infoItem("FIN", vehicle.fin)}${infoItem("Kilometerstand", vehicle.mileage ? vehicle.mileage + " km" : "–")}${infoItem("HU / TÜV fällig", vehicle.hu_due_date ? formatMonthYear(vehicle.hu_due_date) : "–")}
-        </div>
-      </section>
+      <header class="vehicle-head">
+        <h1 class="page-title">${escapeHtml(vehicle.name)}</h1>
+        ${desc ? `<p class="page-sub">${escapeHtml(desc)}</p>` : ""}
+        ${vehicle.license_plate ? `<div class="plate" aria-label="Kennzeichen ${escapeHtml(vehicle.license_plate)}"><span class="plate-eu">D</span><span class="plate-text">${escapeHtml(vehicle.license_plate)}</span></div>` : ""}
+      </header>
 
-      <section class="card">
-        <div class="service-header"><h2 class="card-title">Termine</h2></div>
+      <div class="facts">
+        <div class="fact">
+          <span class="fact-label">Kilometerstand</span>
+          <span class="fact-value ${hasMileage ? "" : "is-empty"}">${hasMileage ? escapeHtml(formatKmShort(vehicle.mileage)) : "Offen"}</span>
+        </div>
+        <a class="fact" href="#/vehicle/${vehicle.id}/edit">
+          <span class="fact-label">Nächste HU</span>
+          <span class="fact-value ${huItem ? (huItem.status === "ok" ? "" : `status-${huItem.status}`) : "is-empty"}">${huItem ? formatMonthYear(vehicle.hu_due_date) : "Offen"}</span>
+        </a>
+      </div>
+
+      <div class="quick-actions">
+        <a href="#/vehicle/${vehicle.id}/service/add" class="btn btn-primary">${iconPlus} Wartung eintragen</a>
+        <a href="#/vehicle/${vehicle.id}/costs" class="btn btn-tinted">Kostenübersicht</a>
+      </div>
+
+      <section class="section">
+        <div class="section-head"><h2 class="section-title">Anstehend</h2></div>
         ${dueItems.length
-          ? `<div class="due-list">${dueItems.map(i => dueRowHtml(i)).join("")}</div>`
-          : `<p class="empty-hint">Keine Termine hinterlegt. Trage beim Fahrzeug den HU/TÜV-Termin oder bei einer Wartung die nächste Wartung ein.</p>`}
+          ? `<div class="group">${dueItems.map(i => dueRowHtml(i)).join("")}</div>`
+          : `<p class="empty-inline">Noch keine Termine. Trag beim Bearbeiten die nächste HU ein oder bei einer Wartung, wann die nächste fällig ist.</p>`}
       </section>
 
-      <section class="card vehicle-costs-link"><div><h2 class="card-title">Fahrzeugkosten</h2><p class="subtitle">Wartungen, Versicherung, Steuer und Kaufpreis</p></div><a class="btn btn-primary" href="#/vehicle/${vehicle.id}/costs">Kosten</a></section>
-
-      <section class="card">
-        <div class="service-header"><h2 class="card-title">Bilder &amp; Dokumente</h2></div>
-        <div class="upload-actions attachment-upload-actions">
-          <label class="btn btn-secondary">📷 Foto<input id="vehicle-attachment-camera" type="file" accept="image/*" capture="environment" multiple hidden></label>
-          <label class="btn btn-secondary">🖼️ Bilder<input id="vehicle-attachment-images" type="file" accept="image/*" multiple hidden></label>
-          <label class="btn btn-secondary">📄 Dokument<input id="vehicle-attachment-documents" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain" multiple hidden></label>
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title">Wartungen</h2>
+          ${services.length ? `<span class="section-label num">${services.length}</span>` : ""}
         </div>
-        ${galleryAttachments.length ? `<div class="attachment-gallery">${imageAttachments.map(a => attachmentPreviewHtml(a)).join("")}</div>${documentAttachments.length ? linkedAttachmentsHtml(documentAttachments) : ""}` : `<p class="empty-hint">Noch keine zusätzlichen Bilder oder Dokumente vorhanden.</p>`}
+        ${services.length
+          ? `<div class="group">${serviceEntries}</div>`
+          : `<p class="empty-inline">Noch nichts eingetragen. Die erste Wartung legst du oben mit „Wartung eintragen“ an.</p>`}
       </section>
 
-      <section class="page-head page-head-tight"><h2>Notizen</h2><a href="#/vehicle/${vehicle.id}/note/add" class="btn btn-primary">${iconPlus} Notiz hinzufügen</a></section>
-      ${notes.length ? `<div class="stack">${noteCards}</div>` : `<p class="empty-hint">Keine Notizen vorhanden.</p>`}
+      <section class="section">
+        <div class="section-head">
+          <h2 class="section-title">Notizen</h2>
+          <a href="#/vehicle/${vehicle.id}/note/add" class="section-action">${icon("plus", 18, 2)} Neu</a>
+        </div>
+        ${notes.length ? `<div class="group">${noteEntries}</div>` : `<p class="empty-inline">Platz für alles, was du dir merken willst, zum Beispiel ein Geräusch für den nächsten Werkstatttermin.</p>`}
+      </section>
 
-      <section class="page-head page-head-tight"><h2>Wartungshistorie</h2><a href="#/vehicle/${vehicle.id}/service/add" class="btn btn-primary">${iconPlus} Wartung hinzufügen</a></section>
-      ${services.length ? `<div class="stack">${serviceCards}</div>` : `<p class="empty-hint">Noch keine Wartungen vorhanden.</p>`}
+      <section class="section">
+        <div class="section-head"><h2 class="section-title">Dokumente &amp; Fotos</h2></div>
+        <div class="group group-pad">
+          ${uploadBarHtml("vehicle-attachment")}
+          ${galleryAttachments.length ? linkedFilesHtml(galleryAttachments) : `<p class="section-foot" style="margin:12px 0 0">Fahrzeugschein, Rechnungen oder Fotos von Schäden. Bilder kannst du direkt mit der Kamera aufnehmen.</p>`}
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><h2 class="section-title">Fahrzeugdaten</h2></div>
+        <div class="group">
+          ${kv("Marke", vehicle.brand)}
+          ${kv("Modell", vehicle.model)}
+          ${kv("Motor", vehicle.engine)}
+          ${kv("Baujahr", vehicle.year)}
+          ${kv("Farbe", vehicle.color)}
+          ${kv("Kennzeichen", vehicle.license_plate)}
+          ${kv("FIN", vehicle.fin, { mono: true })}
+          ${kv("Kilometerstand", hasMileage ? formatKmShort(vehicle.mileage) : "")}
+          ${kv("HU / TÜV", vehicle.hu_due_date ? formatMonthYear(vehicle.hu_due_date) : "")}
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="group">
+          <button type="button" class="row" data-action="delete-vehicle" data-id="${vehicle.id}" style="justify-content:center;color:var(--danger);font-weight:500">Fahrzeug löschen</button>
+        </div>
+        <p class="section-foot">Löscht das Fahrzeug mit allen Wartungen, Notizen und Dateien auf allen Geräten.</p>
+      </section>
 
     </main>`;
 }
@@ -1536,88 +1638,157 @@ async function renderVehicleDetailView(vehicleId) {
 const euro = value => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(Number(value || 0));
 const monthNames = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
+const monthNamesLong = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+
 async function renderVehicleCostsView(vehicleId) {
   const vehicle = await idbGetById("vehicles", vehicleId);
-  if (!vehicle) return renderErrorView(new Error("Fahrzeug nicht gefunden."));
+  if (!vehicle) return renderErrorView(new Error("Dieses Fahrzeug gibt es nicht mehr."));
   const services = (await idbGetAll("services")).filter(s => idEq(s.vehicle_id, vehicleId) && s.cost != null && s.date);
   const totals = new Map();
-  const add = (date, amount) => {
+  const byCategory = { service: 0, insurance: 0, tax: 0, purchase: 0 };
+  const add = (date, amount, category) => {
     if (!date || !(Number(amount) > 0)) return;
     const [year, month] = date.split("-").map(Number);
     if (!year || !month) return;
     if (!totals.has(year)) totals.set(year, Array(12).fill(0));
     totals.get(year)[month - 1] += Number(amount);
+    byCategory[category] += Number(amount);
   };
-  services.forEach(s => add(s.date, s.cost));
-  if (vehicle.purchase_date) add(vehicle.purchase_date, vehicle.purchase_price);
+  services.forEach(s => add(s.date, s.cost, "service"));
+  if (vehicle.purchase_date) add(vehicle.purchase_date, vehicle.purchase_price, "purchase");
   const currentYear = new Date().getFullYear();
   const oldest = Math.min(currentYear, ...Array.from(totals.keys()));
   for (let year = oldest; year <= currentYear; year++) {
     if (Number(vehicle.insurance_amount) > 0) {
       for (let month = 1; month <= 12; month++) {
-        if (vehicle.insurance_frequency === "monthly" || month === Number(vehicle.insurance_due_month)) add(`${year}-${String(month).padStart(2, "0")}-01`, vehicle.insurance_amount);
+        if (vehicle.insurance_frequency === "monthly" || month === Number(vehicle.insurance_due_month)) add(`${year}-${String(month).padStart(2, "0")}-01`, vehicle.insurance_amount, "insurance");
       }
     }
-    if (Number(vehicle.tax_amount) > 0 && Number(vehicle.tax_due_month) > 0) add(`${year}-${String(vehicle.tax_due_month).padStart(2, "0")}-01`, vehicle.tax_amount);
+    if (Number(vehicle.tax_amount) > 0 && Number(vehicle.tax_due_month) > 0) add(`${year}-${String(vehicle.tax_due_month).padStart(2, "0")}-01`, vehicle.tax_amount, "tax");
   }
   const years = [...totals.keys()].sort((a, b) => b - a);
-  const overall = [...totals.values()].flat().reduce((a, b) => a + b, 0);
+  const overall = Object.values(byCategory).reduce((a, b) => a + b, 0);
+  const running = overall - byCategory.purchase;
+
+  const categories = [
+    ["Wartung & Reparatur", byCategory.service, "var(--accent)"],
+    ["Versicherung", byCategory.insurance, "var(--text-2)"],
+    ["Kfz-Steuer", byCategory.tax, "var(--text-3)"],
+    ["Kaufpreis", byCategory.purchase, "var(--border-strong)"]
+  ].filter(([, value]) => value > 0);
+
   const sections = years.map(year => {
-    const months = totals.get(year); const sum = months.reduce((a, b) => a + b, 0); const max = Math.max(1, ...months);
-    return `<section class="card costs-year"><div class="service-header"><h2 class="card-title">${year}</h2><strong>${euro(sum)}</strong></div><div class="cost-chart" role="img" aria-label="Monatliche Fahrzeugkosten ${year}">${months.map((amount, i) => `<div class="cost-month"><span class="cost-value">${amount ? euro(amount) : ""}</span><div class="cost-bar-wrap"><div class="cost-bar" style="height:${amount ? Math.max(3, amount / max * 100) : 0}%"></div></div><span>${monthNames[i]}</span></div>`).join("")}</div></section>`;
+    const months = totals.get(year);
+    const sum = months.reduce((a, b) => a + b, 0);
+    const max = Math.max(1, ...months);
+    const list = months
+      .map((amount, i) => amount ? `<div class="row kv"><span class="kv-label">${monthNamesLong[i]}</span><span class="kv-value">${euro(amount)}</span></div>` : "")
+      .join("");
+    return `<section class="section">
+      <div class="group group-pad">
+        <div class="year-head"><h3>${year}</h3><strong>${euro(sum)}</strong></div>
+        <div class="chart" role="img" aria-label="Kosten pro Monat ${year}">
+          ${months.map((amount, i) => `<div class="chart-col" title="${monthNamesLong[i]}: ${euro(amount)}">
+            <div class="chart-track"><div class="chart-bar" style="height:${amount ? Math.max(4, amount / max * 100) : 0}%"></div></div>
+            <span class="chart-label">${monthNames[i].charAt(0)}</span>
+          </div>`).join("")}
+        </div>
+        <div class="month-list">${list}</div>
+      </div>
+    </section>`;
   }).join("");
-  return `${offlineBannerHtml()}${topbarHtml({ backHref: `#/vehicle/${vehicle.id}`, title: "Kostenübersicht", rightHref: null })}<main class="container container-narrow"><section class="card costs-total"><span>Gesamtkosten</span><strong>${euro(overall)}</strong><small>Wartungen, Kaufpreis, Versicherung und Steuer</small></section>${sections || `<div class="card empty-state"><h3>Noch keine Kosten erfasst</h3><p>Trage Kaufpreis, Versicherung und Steuer bei „Fahrzeug bearbeiten“ ein. Wartungskosten werden aus der Wartungshistorie übernommen.</p></div>`}</main>`;
+
+  return `${offlineBannerHtml()}
+    ${topbarHtml({ backHref: `#/vehicle/${vehicle.id}`, backLabel: vehicle.name, title: "Kosten" })}
+    <main class="page">
+      <header class="total">
+        <p class="page-sub" style="margin:0 0 4px">Gesamtkosten ${escapeHtml(vehicle.name)}</p>
+        <div class="total-value">${euro(overall)}</div>
+        ${byCategory.purchase && running ? `<p class="page-sub">davon ${euro(running)} laufende Kosten</p>` : ""}
+      </header>
+      ${categories.length ? `
+        <div class="group breakdown">
+          ${categories.map(([label, value, color]) => `<div class="row"><span class="swatch" style="background:${color}"></span><span class="row-main"><span class="row-title" style="font-weight:500">${label}</span></span><span class="row-end num" style="color:var(--text)">${euro(value)}</span></div>`).join("")}
+        </div>` : ""}
+      ${sections || `<div class="empty">
+          <div class="empty-mark">${icon("clock", 26)}</div>
+          <h2>Noch keine Kosten</h2>
+          <p>Trag Kaufpreis, Versicherung und Steuer beim Fahrzeug ein. Kosten aus Wartungen kommen automatisch dazu.</p>
+          <a class="btn btn-primary" href="#/vehicle/${vehicle.id}/edit">Fahrzeug bearbeiten</a>
+        </div>`}
+    </main>`;
 }
 
 // ---------- Fahrzeug-Formular ----------
 
+function monthOptions(selected) {
+  return monthNamesLong.map((m, i) => `<option value="${i + 1}" ${Number(selected) === i + 1 ? "selected" : ""}>${m}</option>`).join("");
+}
+
 function vehicleFormFields(v) {
   return `
-    <div class="form-section">
-      <h3 class="section-title">Fahrzeugbild</h3>
-      <div class="vehicle-photo-upload">
-        <div id="vehicle-photo-preview" class="vehicle-photo-preview">${v?.photo_attachment_id ? `<img data-attachment-id="${escapeHtml(v.photo_attachment_id)}" alt="Fahrzeugbild">` : "🚘"}</div>
-        <div class="upload-actions">
-          <label class="btn btn-secondary">📷 Foto aufnehmen<input id="vehicle-photo-camera" type="file" accept="image/*" capture="environment" hidden></label>
-          <label class="btn btn-secondary">🖼️ Bild auswählen<input id="vehicle-photo-gallery" type="file" accept="image/*" hidden></label>
-          ${v?.photo_attachment_id ? `<button type="button" class="btn btn-secondary" id="vehicle-photo-remove">🗑️ Bild entfernen</button>` : ""}
+    <div class="fieldset">
+      <h2 class="section-label">Foto</h2>
+      <div class="fields">
+        <div class="photo-picker">
+          <div id="vehicle-photo-preview" class="thumb">${v?.photo_attachment_id ? `<img data-attachment-id="${escapeHtml(v.photo_attachment_id)}" alt="Fahrzeugfoto">` : icon("car", 34, 1.4)}</div>
+          <div class="photo-picker-actions">
+            <label class="btn btn-plain btn-sm">${icon("camera", 18)} Foto aufnehmen<input id="vehicle-photo-camera" type="file" accept="image/*" capture="environment" hidden></label>
+            <label class="btn btn-plain btn-sm">${icon("image", 18)} Aus Fotos wählen<input id="vehicle-photo-gallery" type="file" accept="image/*" hidden></label>
+            ${v?.photo_attachment_id ? `<button type="button" class="btn btn-danger-plain btn-sm" id="vehicle-photo-remove">${icon("trash", 18)} Foto entfernen</button>` : ""}
+          </div>
         </div>
-        <p class="field-hint">Das ausgewählte Bild wird als Fahrzeugbild verwendet und in der Übersicht angezeigt.</p>
       </div>
     </div>
-    <div class="form-section">
-      <h3 class="section-title">Allgemein</h3>
-      <div class="field">
-        <label for="f-name">Name</label>
-        <input id="f-name" type="text" name="name" value="${escapeHtml(v?.name || "")}" required>
-      </div>
-      <div class="field-row">
-        <div class="field"><label for="f-brand">Marke</label><input id="f-brand" type="text" name="brand" value="${escapeHtml(v?.brand || "")}" placeholder="z.B. VW"></div>
-        <div class="field"><label for="f-model">Modell</label><input id="f-model" type="text" name="model" value="${escapeHtml(v?.model || "")}" placeholder="z.B. T4"></div>
-      </div>
-      <div class="field-row">
-        <div class="field"><label for="f-engine">Motor</label><input id="f-engine" type="text" name="engine" value="${escapeHtml(v?.engine || "")}" placeholder="z.B. 2.5 TDI"></div>
-        <div class="field"><label for="f-year">Baujahr</label><input id="f-year" type="number" name="year" value="${v?.year ?? ""}" placeholder="z.B. 1999"></div>
+
+    <div class="fieldset">
+      <h2 class="section-label">Fahrzeug</h2>
+      <div class="fields">
+        <div class="field">
+          <label for="f-name">Name</label>
+          <input id="f-name" type="text" name="name" value="${escapeHtml(v?.name || "")}" placeholder="Wie nennst du das Fahrzeug?" required autocapitalize="words">
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="f-brand">Marke</label><input id="f-brand" type="text" name="brand" value="${escapeHtml(v?.brand || "")}" placeholder="VW" autocapitalize="words"></div>
+          <div class="field"><label for="f-model">Modell</label><input id="f-model" type="text" name="model" value="${escapeHtml(v?.model || "")}" placeholder="T4" autocapitalize="words"></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="f-engine">Motor</label><input id="f-engine" type="text" name="engine" value="${escapeHtml(v?.engine || "")}" placeholder="2.5 TDI"></div>
+          <div class="field"><label for="f-year">Baujahr</label><input id="f-year" type="number" inputmode="numeric" name="year" value="${v?.year ?? ""}" placeholder="1999" min="1886" max="2100"></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="f-color">Farbe</label><input id="f-color" type="text" name="color" value="${escapeHtml(v?.color || "")}" placeholder="Weiß"></div>
+          <div class="field"><label for="f-plate">Kennzeichen</label><input id="f-plate" type="text" name="license_plate" value="${escapeHtml(v?.license_plate || "")}" placeholder="IN-AB 123" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
+        </div>
+        <div class="field"><label for="f-fin">Fahrzeug-Identnummer (FIN)</label><input id="f-fin" type="text" name="fin" value="${escapeHtml(v?.fin || "")}" placeholder="17 Zeichen, steht im Fahrzeugschein" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="17"></div>
+        <div class="field"><label for="f-mileage">Kilometerstand</label><input id="f-mileage" type="number" inputmode="numeric" name="mileage" value="${v?.mileage ?? ""}" placeholder="0" min="0"></div>
       </div>
     </div>
-    <div class="form-section">
-      <h3 class="section-title">Details</h3>
-      <div class="field-row">
-        <div class="field"><label for="f-color">Farbe</label><input id="f-color" type="text" name="color" value="${escapeHtml(v?.color || "")}" placeholder="z.B. Weiß"></div>
-        <div class="field"><label for="f-plate">Kennzeichen</label><input id="f-plate" type="text" name="license_plate" value="${escapeHtml(v?.license_plate || "")}" placeholder="z.B. IN-AB 123"></div>
+
+    <div class="fieldset">
+      <h2 class="section-label">Hauptuntersuchung</h2>
+      <div class="fields">
+        ${huFieldsHtml(v?.hu_due_date)}
       </div>
-      <div class="field"><label for="f-fin">FIN / VIN</label><input id="f-fin" type="text" name="fin" value="${escapeHtml(v?.fin || "")}" placeholder="z.B. WAUZZZ281ZFA095461"></div>
-      <div class="field"><label for="f-mileage">Kilometerstand</label><input id="f-mileage" type="number" name="mileage" value="${v?.mileage ?? ""}" placeholder="z.B. 380000"></div>
     </div>
-    <div class="form-section">
-      <h3 class="section-title">HU / TÜV</h3>
-      ${huFieldsHtml(v?.hu_due_date)}
-    </div>
-    <div class="form-section"><h3 class="section-title">Kosten</h3>
-      <div class="field-row"><div class="field"><label for="f-purchase-price">Kaufpreis (€)</label><input id="f-purchase-price" type="number" step="0.01" min="0" name="purchase_price" value="${v?.purchase_price ?? ""}"></div><div class="field"><label for="f-purchase-date">Kaufdatum</label><input id="f-purchase-date" type="date" name="purchase_date" value="${v?.purchase_date || ""}"></div></div>
-      <div class="field-row"><div class="field"><label for="f-insurance">Versicherung (€)</label><input id="f-insurance" type="number" step="0.01" min="0" name="insurance_amount" value="${v?.insurance_amount ?? ""}"></div><div class="field"><label for="f-insurance-frequency">Zahlweise</label><select id="f-insurance-frequency" name="insurance_frequency"><option value="yearly" ${v?.insurance_frequency !== "monthly" ? "selected" : ""}>Jährlich</option><option value="monthly" ${v?.insurance_frequency === "monthly" ? "selected" : ""}>Monatlich</option></select></div></div>
-      <div class="field"><label for="f-insurance-month">Fälligkeitsmonat Versicherung (jährlich)</label><select id="f-insurance-month" name="insurance_due_month"><option value="">Monat auswählen</option>${monthNames.map((m, i) => `<option value="${i + 1}" ${Number(v?.insurance_due_month) === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select></div>
-      <div class="field-row"><div class="field"><label for="f-tax">Kfz-Steuer pro Jahr (€)</label><input id="f-tax" type="number" step="0.01" min="0" name="tax_amount" value="${v?.tax_amount ?? ""}"></div><div class="field"><label for="f-tax-month">Fälligkeitsmonat Steuer</label><select id="f-tax-month" name="tax_due_month"><option value="">Monat auswählen</option>${monthNames.map((m, i) => `<option value="${i + 1}" ${Number(v?.tax_due_month) === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select></div></div>
+
+    <div class="fieldset">
+      <h2 class="section-label">Kosten</h2>
+      <div class="fields">
+        <div class="field-row">
+          <div class="field"><label for="f-purchase-price">Kaufpreis (€)</label><input id="f-purchase-price" type="number" inputmode="decimal" step="0.01" min="0" name="purchase_price" value="${v?.purchase_price ?? ""}"></div>
+          <div class="field"><label for="f-purchase-date">Gekauft am</label><input id="f-purchase-date" type="date" name="purchase_date" value="${v?.purchase_date || ""}"></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="f-insurance">Versicherung (€)</label><input id="f-insurance" type="number" inputmode="decimal" step="0.01" min="0" name="insurance_amount" value="${v?.insurance_amount ?? ""}"></div>
+          <div class="field"><label for="f-insurance-frequency">Zahlweise</label><select id="f-insurance-frequency" name="insurance_frequency"><option value="yearly" ${v?.insurance_frequency !== "monthly" ? "selected" : ""}>Jährlich</option><option value="monthly" ${v?.insurance_frequency === "monthly" ? "selected" : ""}>Monatlich</option></select></div>
+        </div>
+        <div class="field"><label for="f-insurance-month">Versicherung fällig im</label><select id="f-insurance-month" name="insurance_due_month"><option value="">Monat wählen</option>${monthOptions(v?.insurance_due_month)}</select><p class="field-hint">Nur bei jährlicher Zahlung.</p></div>
+        <div class="field-row">
+          <div class="field"><label for="f-tax">Kfz-Steuer pro Jahr (€)</label><input id="f-tax" type="number" inputmode="decimal" step="0.01" min="0" name="tax_amount" value="${v?.tax_amount ?? ""}"></div>
+          <div class="field"><label for="f-tax-month">Steuer fällig im</label><select id="f-tax-month" name="tax_due_month"><option value="">Monat wählen</option>${monthOptions(v?.tax_due_month)}</select></div>
+        </div>
+      </div>
     </div>`;
 }
 
@@ -1629,23 +1800,28 @@ function huFieldsHtml(huDueDate) {
   const years = [];
   for (let y = firstYear; y <= lastYear; y++) years.push(y);
   return `<div class="field-row">
-        <div class="field"><label for="f-hu-month">Nächste HU – Monat</label><select id="f-hu-month" name="hu_month"><option value="">–</option>${monthNames.map((m, i) => `<option value="${i + 1}" ${selMonth === i + 1 ? "selected" : ""}>${String(i + 1).padStart(2, "0")} – ${m}</option>`).join("")}</select></div>
-        <div class="field"><label for="f-hu-year">Jahr</label><select id="f-hu-year" name="hu_year"><option value="">–</option>${years.map(y => `<option value="${y}" ${selYear === y ? "selected" : ""}>${y}</option>`).join("")}</select></div>
+        <div class="field"><label for="f-hu-month">Monat</label><select id="f-hu-month" name="hu_month"><option value="">Kein Termin</option>${monthNamesLong.map((m, i) => `<option value="${i + 1}" ${selMonth === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select></div>
+        <div class="field"><label for="f-hu-year">Jahr</label><select id="f-hu-year" name="hu_year"><option value="">Kein Termin</option>${years.map(y => `<option value="${y}" ${selYear === y ? "selected" : ""}>${y}</option>`).join("")}</select></div>
       </div>
-      <p class="field-hint">Wie auf der Plakette: Monat und Jahr. Die HU gilt bis zum Monatsende. Ab ${getDueSettings().due_soon_days_hu} Tagen vorher erscheint ein Hinweis auf der Startseite (in den Einstellungen änderbar).</p>`;
+      <p class="field-hint">Wie auf der Plakette. Die HU gilt bis zum Monatsende. ${getDueSettings().due_soon_days_hu} Tage vorher erscheint sie unter „Anstehend“.</p>`;
+}
+
+function actionBarHtml(label, cancelHref) {
+  return `<div class="action-bar"><div class="action-bar-inner">
+    <a href="${cancelHref}" class="btn btn-tinted">Abbrechen</a>
+    <button type="submit" class="btn btn-primary">${label}</button>
+  </div></div>`;
 }
 
 function renderVehicleFormView(vehicle) {
   const editMode = !!vehicle;
+  const cancelHref = vehicle ? `#/vehicle/${vehicle.id}` : "#/";
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: vehicle ? `#/vehicle/${vehicle.id}` : "#/", title: editMode ? "Fahrzeug bearbeiten" : "Fahrzeug hinzufügen", rightHref: null })}
-    <main class="container container-narrow">
-      <form id="vehicle-form" class="form-card" data-mode="${editMode ? "edit" : "create"}" data-id="${vehicle?.id ?? ""}">
+    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle ? vehicle.name : "Fahrzeuge", title: editMode ? "Bearbeiten" : "Neues Fahrzeug", staticTitle: true })}
+    <main class="page page-with-bar">
+      <form id="vehicle-form" class="form-stack" data-mode="${editMode ? "edit" : "create"}" data-id="${vehicle?.id ?? ""}">
         ${vehicleFormFields(vehicle)}
-        <div class="form-buttons">
-          <button type="submit" class="btn btn-primary">${editMode ? "Änderungen speichern" : "Fahrzeug speichern"}</button>
-          <a href="${vehicle ? `#/vehicle/${vehicle.id}` : "#/"}" class="btn btn-secondary">Abbrechen</a>
-        </div>
+        ${actionBarHtml(editMode ? "Sichern" : "Anlegen", cancelHref)}
       </form>
     </main>`;
 }
@@ -1671,85 +1847,80 @@ async function renderServiceFormView(vehicleId, serviceId) {
 
   if (serviceId) {
     service = await idbGetById("services", serviceId);
-    if (!service) return renderErrorView(new Error("Wartung nicht gefunden."));
+    if (!service) return renderErrorView(new Error("Diese Wartung gibt es nicht mehr."));
     vehicle = await idbGetById("vehicles", service.vehicle_id);
   } else {
     vehicle = await idbGetById("vehicles", vehicleId);
   }
-  if (!vehicle) return renderErrorView(new Error("Fahrzeug nicht gefunden."));
+  if (!vehicle) return renderErrorView(new Error("Dieses Fahrzeug gibt es nicht mehr."));
 
   const editMode = !!service;
-
   const typeOptions = SERVICE_TYPES.map(t =>
     `<option value="${t}" ${service?.service_type === t ? "selected" : ""}>${t}</option>`
   ).join("");
 
   const workChecks = WORK_ITEMS.map(([key, label]) => `
-    <label class="check-item">
+    <label class="choice">
       <input type="checkbox" name="${key}" ${service?.[key] ? "checked" : ""}>
+      <span class="choice-check">${icon("check", 16, 2.4)}</span>
       <span>${label}</span>
     </label>`).join("");
 
+  const cancelHref = `#/vehicle/${vehicle.id}`;
+
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: `#/vehicle/${vehicle.id}`, title: editMode ? "Wartung bearbeiten" : "Wartung hinzufügen", icon: "🛠️", rightHref: null })}
-    <main class="container container-narrow">
-      <section class="page-head page-head-tight"><div><h2>${escapeHtml(vehicle.name)}</h2></div></section>
-
-      <form id="service-form" class="form-card" data-mode="${editMode ? "edit" : "create"}" data-id="${service?.id ?? ""}" data-vehicle-id="${vehicle.id}">
-        <div class="form-section">
-          <h3 class="section-title">Grunddaten</h3>
-          <div class="field-row">
-            <div class="field"><label for="s-date">Datum</label><input id="s-date" type="date" name="date" value="${service?.date || ""}" required></div>
-            <div class="field"><label for="s-mileage">Kilometerstand</label><input id="s-mileage" type="number" name="mileage" value="${service?.mileage ?? ""}" placeholder="z.B. 380000"></div>
-          </div>
-          <div class="field">
-            <label for="s-type">Art der Wartung</label>
-            <select id="s-type" name="service_type"><option value="">Bitte auswählen</option>${typeOptions}</select>
-          </div>
-        </div>
-
-        <div class="form-section">
-          <h3 class="section-title">Durchgeführte Arbeiten</h3>
-          <div class="checkbox-grid">${workChecks}</div>
-        </div>
-
-        <div class="form-section">
-          <h3 class="section-title">Werkstatt &amp; Kosten</h3>
-          <div class="field-row">
-            <div class="field"><label for="s-workshop">Werkstatt</label><input id="s-workshop" type="text" name="workshop" value="${escapeHtml(service?.workshop || "")}" placeholder="z.B. ATU"></div>
-            <div class="field"><label for="s-cost">Kosten (€)</label><input id="s-cost" type="number" step="0.01" name="cost" value="${service?.cost ?? ""}" placeholder="z.B. 149.90"></div>
+    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle.name, title: editMode ? "Wartung bearbeiten" : "Neue Wartung", staticTitle: true })}
+    <main class="page page-with-bar">
+      <form id="service-form" class="form-stack" data-mode="${editMode ? "edit" : "create"}" data-id="${service?.id ?? ""}" data-vehicle-id="${vehicle.id}">
+        <div class="fieldset">
+          <h2 class="section-label">Was wurde gemacht?</h2>
+          <div class="fields">
+            <div class="field">
+              <label for="s-type">Art</label>
+              <select id="s-type" name="service_type"><option value="">Bitte wählen</option>${typeOptions}</select>
+            </div>
+            <div class="field-row">
+              <div class="field"><label for="s-date">Datum</label><input id="s-date" type="date" name="date" value="${service?.date || todayIso()}" required></div>
+              <div class="field"><label for="s-mileage">Kilometerstand</label><input id="s-mileage" type="number" inputmode="numeric" min="0" name="mileage" value="${service?.mileage ?? ""}" placeholder="${vehicle.mileage != null && vehicle.mileage !== "" ? escapeHtml(vehicle.mileage) : ""}"></div>
+            </div>
+            <div class="field">
+              <span class="field-label">Erledigte Arbeiten</span>
+              <div class="choice-grid">${workChecks}</div>
+            </div>
           </div>
         </div>
 
-        <div class="form-section">
-          <h3 class="section-title">Nächste Wartung</h3>
-          <div class="field-row">
-            <div class="field"><label for="s-next-mileage">Bei Kilometerstand</label><input id="s-next-mileage" type="number" name="next_service_mileage" value="${service?.next_service_mileage ?? ""}" placeholder="z.B. 395000"></div>
-            <div class="field"><label for="s-next-date">Am Datum</label><input id="s-next-date" type="date" name="next_service_date" value="${service?.next_service_date || ""}"></div>
+        <div class="fieldset">
+          <h2 class="section-label">Werkstatt und Kosten</h2>
+          <div class="fields">
+            <div class="field-row">
+              <div class="field"><label for="s-workshop">Werkstatt</label><input id="s-workshop" type="text" name="workshop" value="${escapeHtml(service?.workshop || "")}" placeholder="Name" autocapitalize="words"></div>
+              <div class="field"><label for="s-cost">Kosten (€)</label><input id="s-cost" type="number" inputmode="decimal" step="0.01" min="0" name="cost" value="${service?.cost ?? ""}" placeholder="0,00"></div>
+            </div>
+            <div class="field"><label for="s-notes">Notizen</label><textarea id="s-notes" name="notes" rows="4" placeholder="Was sollte man später noch wissen?">${escapeHtml(service?.notes || "")}</textarea></div>
           </div>
-          <p class="field-hint">Bei Wartungsart „TÜV“ werden Monat und Jahr dieses Datums automatisch als nächste HU am Fahrzeug übernommen.</p>
         </div>
 
-        <div class="form-section">
-          <h3 class="section-title">Notizen</h3>
-          <div class="field"><textarea name="notes" rows="5" placeholder="Weitere Informationen...">${escapeHtml(service?.notes || "")}</textarea></div>
-        </div>
-
-        <div class="form-section">
-          <h3 class="section-title">Bilder &amp; Dokumente</h3>
-          <div id="service-attachment-preview" class="selected-files"></div>
-          <div class="upload-actions">
-            <label class="btn btn-secondary">📷 Foto aufnehmen<input id="service-camera" type="file" accept="image/*" capture="environment" multiple hidden></label>
-            <label class="btn btn-secondary">🖼️ Bilder auswählen<input id="service-images" type="file" accept="image/*" multiple hidden></label>
-            <label class="btn btn-secondary">📄 Dokument auswählen<input id="service-documents" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain" multiple hidden></label>
+        <div class="fieldset">
+          <h2 class="section-label">Nächste Fälligkeit</h2>
+          <div class="fields">
+            <div class="field-row">
+              <div class="field"><label for="s-next-mileage">Bei Kilometerstand</label><input id="s-next-mileage" type="number" inputmode="numeric" min="0" name="next_service_mileage" value="${service?.next_service_mileage ?? ""}"></div>
+              <div class="field"><label for="s-next-date">Spätestens am</label><input id="s-next-date" type="date" name="next_service_date" value="${service?.next_service_date || ""}"></div>
+            </div>
           </div>
-          <p class="field-hint">Die Dateien werden automatisch diesem Fahrzeug und dieser Wartung zugeordnet.</p>
+          <p class="section-foot">Erscheint dann unter „Anstehend“. Bei der Art „TÜV“ wird das Datum als nächste HU übernommen.</p>
         </div>
 
-        <div class="form-buttons">
-          <button type="submit" class="btn btn-primary">${editMode ? "Änderungen speichern" : "Wartung speichern"}</button>
-          <a href="#/vehicle/${vehicle.id}" class="btn btn-secondary">Abbrechen</a>
+        <div class="fieldset">
+          <h2 class="section-label">Rechnung und Fotos</h2>
+          <div class="fields">
+            <div id="service-attachment-preview" class="selected-files"></div>
+            ${uploadBarHtml("service")}
+          </div>
         </div>
+
+        ${actionBarHtml(editMode ? "Sichern" : "Eintragen", cancelHref)}
       </form>
     </main>`;
 }
@@ -1762,39 +1933,32 @@ async function renderNoteFormView(vehicleId, noteId) {
 
   if (noteId) {
     note = await idbGetById("notes", noteId);
-    if (!note) return renderErrorView(new Error("Notiz nicht gefunden."));
+    if (!note) return renderErrorView(new Error("Diese Notiz gibt es nicht mehr."));
     vehicle = await idbGetById("vehicles", note.vehicle_id);
   } else {
     vehicle = await idbGetById("vehicles", vehicleId);
   }
-  if (!vehicle) return renderErrorView(new Error("Fahrzeug nicht gefunden."));
+  if (!vehicle) return renderErrorView(new Error("Dieses Fahrzeug gibt es nicht mehr."));
 
   const editMode = !!note;
+  const cancelHref = `#/vehicle/${vehicle.id}`;
 
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: `#/vehicle/${vehicle.id}`, title: editMode ? "Notiz bearbeiten" : "Notiz hinzufügen", icon: "📝", rightHref: null })}
-    <main class="container container-narrow">
-      <section class="page-head page-head-tight"><div><h2>${escapeHtml(vehicle.name)}</h2></div></section>
-
-      <form id="note-form" class="form-card" data-mode="${editMode ? "edit" : "create"}" data-id="${note?.id ?? ""}" data-vehicle-id="${vehicle.id}">
-        <div class="form-section">
-          <div class="field"><label for="n-title">Titel</label><input id="n-title" type="text" name="title" value="${escapeHtml(note?.title || "")}" placeholder="z.B. Geräusch beim Bremsen"></div>
+    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle.name, title: editMode ? "Notiz bearbeiten" : "Neue Notiz", staticTitle: true })}
+    <main class="page page-with-bar">
+      <form id="note-form" class="form-stack" data-mode="${editMode ? "edit" : "create"}" data-id="${note?.id ?? ""}" data-vehicle-id="${vehicle.id}">
+        <div class="fields">
+          <div class="field"><label for="n-title">Titel</label><input id="n-title" type="text" name="title" value="${escapeHtml(note?.title || "")}" placeholder="Geräusch beim Bremsen"></div>
           <div class="field"><label for="n-content">Notiz</label><textarea id="n-content" name="content" rows="8" placeholder="Was möchtest du dir merken?">${escapeHtml(note?.content || "")}</textarea></div>
         </div>
-        <div class="form-section">
-          <h3 class="section-title">Bilder &amp; Dokumente</h3>
-          <div id="note-attachment-preview" class="selected-files"></div>
-          <div class="upload-actions">
-            <label class="btn btn-secondary">📷 Foto aufnehmen<input id="note-camera" type="file" accept="image/*" capture="environment" multiple hidden></label>
-            <label class="btn btn-secondary">🖼️ Bilder auswählen<input id="note-images" type="file" accept="image/*" multiple hidden></label>
-            <label class="btn btn-secondary">📄 Dokument auswählen<input id="note-documents" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain" multiple hidden></label>
+        <div class="fieldset">
+          <h2 class="section-label">Fotos und Dokumente</h2>
+          <div class="fields">
+            <div id="note-attachment-preview" class="selected-files"></div>
+            ${uploadBarHtml("note")}
           </div>
-          <p class="field-hint">Die Dateien werden automatisch diesem Fahrzeug und dieser Notiz zugeordnet.</p>
         </div>
-        <div class="form-buttons">
-          <button type="submit" class="btn btn-primary">${editMode ? "Änderungen speichern" : "Notiz speichern"}</button>
-          <a href="#/vehicle/${vehicle.id}" class="btn btn-secondary">Abbrechen</a>
-        </div>
+        ${actionBarHtml(editMode ? "Sichern" : "Speichern", cancelHref)}
       </form>
     </main>`;
 }
@@ -1802,11 +1966,11 @@ async function renderNoteFormView(vehicleId, noteId) {
 // ---------- Einstellungen ----------
 
 function accountInfoHtml(account) {
-  if (!account) return "Kontoinformationen werden geladen…";
+  if (!account) return "Wird geladen…";
   if (account.type === "master") {
-    return "Verbunden mit dem <strong>Notfall-Token</strong> (Administrator). Lege unter „Benutzer“ ein eigenes Konto an und melde dich damit an.";
+    return "Verbunden mit dem Notfall-Token (Administrator). Leg unten unter „Benutzer“ ein eigenes Konto an und melde dich damit an.";
   }
-  return `Angemeldet als <strong>${escapeHtml(account.username)}</strong>${account.is_admin ? " (Administrator)" : ""}.`;
+  return `Angemeldet als <strong>${escapeHtml(account.username)}</strong>${account.is_admin ? ", Administrator" : ""}.`;
 }
 
 function formatDateTime(iso) {
@@ -1817,7 +1981,7 @@ async function loadAccountSection() {
   const devicesBox = document.getElementById("devices-list");
   if (!devicesBox) return;
   if (!navigator.onLine) {
-    devicesBox.innerHTML = `<p class="empty-hint">Nur mit Verbindung zum Server verfügbar.</p>`;
+    devicesBox.innerHTML = `<div class="row"><span class="row-sub">Nur mit Verbindung zum Server verfügbar.</span></div>`;
     return;
   }
   try {
@@ -1830,17 +1994,17 @@ async function loadAccountSection() {
 
     const devices = await apiFetch("/api/auth/devices");
     devicesBox.innerHTML = devices.length ? devices.map(d => `
-      <div class="account-row">
-        <div class="account-row-main">
-          <strong>${escapeHtml(d.name)}${d.current ? ` <span class="chip chip-accent">Dieses Gerät</span>` : ""}</strong>
-          <small>${account.is_admin ? `${escapeHtml(d.username || "")} · ` : ""}zuletzt aktiv ${formatDateTime(d.last_used_at)} · angemeldet ${formatDateTime(d.created_at)}</small>
-        </div>
-        ${d.current ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-action="revoke-device" data-id="${escapeHtml(d.id)}">Abmelden</button>`}
-      </div>`).join("") : `<p class="empty-hint">Keine Geräte mit Benutzeranmeldung.</p>`;
+      <div class="row">
+        <span class="row-main">
+          <span class="row-title">${escapeHtml(d.name)}${d.current ? `<span class="tag">Dieses Gerät</span>` : ""}</span>
+          <span class="row-sub row-sub-wrap">${account.is_admin ? `${escapeHtml(d.username || "")} · ` : ""}zuletzt aktiv ${formatDateTime(d.last_used_at)}</span>
+        </span>
+        ${d.current ? "" : `<button type="button" class="btn btn-danger-plain btn-sm" data-action="revoke-device" data-id="${escapeHtml(d.id)}">Abmelden</button>`}
+      </div>`).join("") : `<div class="row"><span class="row-sub">Noch keine Geräte mit Benutzeranmeldung.</span></div>`;
 
     if (account.is_admin) await loadUsers(account);
   } catch (err) {
-    devicesBox.innerHTML = `<p class="empty-hint">Konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    devicesBox.innerHTML = `<div class="row"><span class="row-sub row-sub-wrap">Konnte nicht geladen werden: ${escapeHtml(err.message)}</span></div>`;
   }
 }
 
@@ -1850,19 +2014,19 @@ async function loadUsers(account) {
   const users = await apiFetch("/api/users");
   box.innerHTML = users.length ? users.map(u => {
     const self = account.type === "user" && account.user_id === u.id;
-    return `<div class="account-row">
-      <div class="account-row-main">
-        <strong>${escapeHtml(u.username)}${self ? ` <span class="chip chip-accent">Du</span>` : ""}</strong>
-        <small>${u.is_admin ? "Administrator" : "Benutzer"}${u.active ? "" : " · deaktiviert"}</small>
-      </div>
-      <div class="account-row-actions">
-        <button type="button" class="btn btn-secondary btn-sm" data-action="user-reset-password" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Passwort</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-action="user-toggle-admin" data-id="${u.id}" data-admin="${u.is_admin ? 1 : 0}">${u.is_admin ? "Admin entziehen" : "Zum Admin"}</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-action="user-toggle-active" data-id="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? "Deaktivieren" : "Aktivieren"}</button>
-        <button type="button" class="btn btn-danger btn-sm" data-action="user-delete" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Löschen</button>
+    return `<div class="row account-row">
+      <span class="row-main">
+        <span class="row-title">${escapeHtml(u.username)}${self ? `<span class="tag">Du</span>` : ""}</span>
+        <span class="row-sub">${u.is_admin ? "Administrator" : "Benutzer"}${u.active ? "" : " · deaktiviert"}</span>
+      </span>
+      <div class="row-actions">
+        <button type="button" class="btn btn-tinted btn-sm" data-action="user-reset-password" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Passwort setzen</button>
+        <button type="button" class="btn btn-tinted btn-sm" data-action="user-toggle-admin" data-id="${u.id}" data-admin="${u.is_admin ? 1 : 0}">${u.is_admin ? "Admin entziehen" : "Zum Admin machen"}</button>
+        <button type="button" class="btn btn-tinted btn-sm" data-action="user-toggle-active" data-id="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? "Deaktivieren" : "Aktivieren"}</button>
+        <button type="button" class="btn btn-danger-plain btn-sm" data-action="user-delete" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Löschen</button>
       </div>
     </div>`;
-  }).join("") : `<p class="empty-hint">Noch keine Benutzer angelegt.</p>`;
+  }).join("") : `<div class="row"><span class="row-sub">Noch keine Benutzer angelegt.</span></div>`;
 }
 
 function bindAccountSection() {
@@ -1890,7 +2054,8 @@ function bindAccountSection() {
     try {
       const user = await apiFetch("/api/users", { method: "POST", body: { username: raw.username.trim(), password: raw.password, is_admin: !!raw.is_admin } });
       form.reset();
-      result.textContent = `Benutzer „${user.username}“ angelegt.`;
+      result.textContent = "";
+      toast(`„${user.username}“ angelegt`);
       loadAccountSection();
     } catch (err) { result.textContent = err.message; }
   });
@@ -1909,7 +2074,7 @@ function bindAccountSection() {
           const pw = prompt(`Neues Passwort für „${btn.dataset.name}“ (mindestens 10 Zeichen).\nAlle Geräte dieses Benutzers werden abgemeldet.`);
           if (!pw) return;
           await apiFetch(`/api/users/${id}`, { method: "PUT", body: { password: pw } });
-          alert("Passwort gesetzt.");
+          toast("Passwort gesetzt");
           break;
         }
         case "user-toggle-admin":
@@ -1940,123 +2105,125 @@ async function renderSettingsView() {
   const vehicles = (await idbGetAll("vehicles")).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   const lastSync = localStorage.getItem("lastSync");
   const dueSettings = getDueSettings();
+  const account = getAccount();
+  const chevron = `<span class="row-chevron">${icon("chevron", 18, 2)}</span>`;
 
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: "#/", title: "Einstellungen", icon: "⚙️", rightHref: null })}
-    <main class="container container-narrow">
-
-      <div class="stack">
-        <div class="card">
-          <h3 class="card-title">Status</h3>
-          <div id="server-status" class="server-status">
-            <span class="server-status-dot"></span>
-            <span class="server-status-text">Prüfe Verbindung…</span>
-          </div>
-
-          <p class="card-text">
-            ${pending} ungesendete Änderung${pending === 1 ? "" : "en"} ·
-            Letzter Sync: <span id="last-sync-time">${lastSync ? new Date(lastSync).toLocaleString("de-DE") : "nie"}</span>
-          </p>
-          <div class="form-buttons">
-            <button type="button" class="btn btn-primary" id="manual-sync-btn">Jetzt synchronisieren</button>
-          <div id="manual-sync-result" class="sync-result" aria-live="polite"></div>
-          </div>
-        </div>
-
-        <div class="card" id="account-card">
-          <h3 class="card-title">Konto</h3>
-          <p class="card-text" id="account-info">${accountInfoHtml(getAccount())}</p>
-          ${getAccount()?.type === "user" ? `
-          <details class="settings-details">
-            <summary>Passwort ändern</summary>
-            <form id="password-form">
-              <div class="field"><label for="pw-current">Aktuelles Passwort</label><input id="pw-current" type="password" name="current_password" autocomplete="current-password" required></div>
-              <div class="field"><label for="pw-new">Neues Passwort</label><input id="pw-new" type="password" name="new_password" autocomplete="new-password" minlength="10" required></div>
-              <div class="field"><label for="pw-repeat">Neues Passwort wiederholen</label><input id="pw-repeat" type="password" name="repeat_password" autocomplete="new-password" minlength="10" required></div>
-              <p class="field-hint">Mindestens 10 Zeichen. Alle anderen Geräte dieses Kontos werden danach abgemeldet.</p>
-              <div class="form-buttons"><button type="submit" class="btn btn-primary">Passwort ändern</button></div>
-              <div id="password-result" class="sync-result" aria-live="polite"></div>
-            </form>
-          </details>` : ""}
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Angemeldete Geräte</h3>
-          <div id="devices-list" class="account-list"><p class="empty-hint">Wird geladen…</p></div>
-        </div>
-
-        <div class="card" id="users-card" ${getAccount()?.is_admin ? "" : "hidden"}>
-          <h3 class="card-title">Benutzer</h3>
-          <p class="card-text">Alle Benutzer sehen dieselben Fahrzeuge. Administratoren können zusätzlich Benutzer und Geräte verwalten.</p>
-          <div id="users-list" class="account-list"><p class="empty-hint">Wird geladen…</p></div>
-          <details class="settings-details">
-            <summary>Benutzer hinzufügen</summary>
-            <form id="user-add-form">
-              <div class="field"><label for="ua-name">Benutzername</label><input id="ua-name" type="text" name="username" autocapitalize="none" spellcheck="false" autocomplete="off" required pattern="[A-Za-z0-9._-]{3,50}"></div>
-              <div class="field"><label for="ua-pw">Passwort</label><input id="ua-pw" type="password" name="password" autocomplete="new-password" minlength="10" required></div>
-              <label class="check-item check-item-plain"><input type="checkbox" name="is_admin"><span>Administrator</span></label>
-              <div class="form-buttons"><button type="submit" class="btn btn-primary">Benutzer anlegen</button></div>
-              <div id="user-add-result" class="sync-result" aria-live="polite"></div>
-            </form>
-          </details>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Fälligkeiten</h3>
-          <p class="card-text">Ab wann ein Termin auf der Startseite als „bald fällig“ angezeigt wird. Überfällig ist ein Termin immer ab dem Tag nach dem Fälligkeitsdatum bzw. sobald der Kilometerstand erreicht ist.</p>
-          <form id="due-settings-form">
-            <div class="field-row">
-              <div class="field"><label for="due-soon-days">Wartung nach Datum (Tage vorher)</label><input id="due-soon-days" type="number" inputmode="numeric" min="0" max="365" step="1" name="due_soon_days" value="${dueSettings.due_soon_days}" required></div>
-              <div class="field"><label for="due-soon-km">Wartung nach km (km vorher)</label><input id="due-soon-km" type="number" inputmode="numeric" min="0" max="100000" step="1" name="due_soon_km" value="${dueSettings.due_soon_km}" required></div>
-            </div>
-            <div class="field"><label for="due-soon-days-hu">HU / TÜV (Tage vorher)</label><input id="due-soon-days-hu" type="number" inputmode="numeric" min="0" max="365" step="1" name="due_soon_days_hu" value="${dueSettings.due_soon_days_hu}" required></div>
-            <p class="field-hint">Standard: ${DUE_SETTING_DEFAULTS.due_soon_days} Tage · ${new Intl.NumberFormat("de-DE").format(DUE_SETTING_DEFAULTS.due_soon_km)} km · HU/TÜV ${DUE_SETTING_DEFAULTS.due_soon_days_hu} Tage. Gilt für alle verbundenen Geräte.</p>
-            <div class="form-buttons">
-              <button type="submit" class="btn btn-primary">Speichern</button>
-              <button type="button" class="btn btn-secondary" id="due-settings-reset">Standardwerte</button>
-            </div>
-            <div id="due-settings-result" class="sync-result" aria-live="polite"></div>
-          </form>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Fahrzeugbericht als PDF</h3>
-          <p class="card-text">Wähle ein Fahrzeug. Der Bericht enthält Fahrzeugdaten ohne Kosten und eine chronologische Wartungshistorie. Zugeordnete Dokumente werden am Ende als Seiten oder eingebettete Originaldateien angefügt.</p>
-          <div class="field"><label for="pdf-vehicle-select">Fahrzeug</label><select id="pdf-vehicle-select" ${vehicles.length ? "" : "disabled"}>${vehicles.length ? vehicles.map(v => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name || "Fahrzeug")}</option>`).join("") : `<option value="">Keine Fahrzeuge vorhanden</option>`}</select></div>
-          <button type="button" class="btn btn-primary" id="pdf-export-btn" ${vehicles.length ? "" : "disabled"}>PDF exportieren</button>
-          <div id="pdf-export-result" class="sync-result" aria-live="polite"></div>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Backup exportieren</h3>
-          <p class="card-text">Lädt eine vollständige ZIP-Sicherung mit Fahrzeugen, Wartungen, Notizen sowie allen Bildern und Dokumenten herunter.</p>
-          <button type="button" class="btn btn-secondary" id="export-btn">Backup herunterladen</button>
-        </div>
-
-        <div class="card" id="import-card" ${getAccount() && !getAccount().is_admin ? "hidden" : ""}>
-          <h3 class="card-title">Backup importieren</h3>
-          <p class="card-text">Importiert eine vollständige ServicePlan-ZIP-Sicherung inklusive Bildern und Dokumenten. Alte JSON-Backups werden weiterhin unterstützt.</p>
-          <div class="field">
-            <input type="file" id="import-file" accept=".zip,.json,application/zip,application/json">
-          </div>
-          <label class="check-item check-item-plain">
-            <input type="checkbox" id="import-clear">
-            <span>Vorhandene Daten vor dem Import löschen</span>
-          </label>
-          <div class="form-buttons">
-            <button type="button" class="btn btn-primary" id="import-btn">Import starten</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Abmelden</h3>
-          <p class="card-text">Meldet dieses Gerät ab und entfernt alle lokal gespeicherten Daten. Die Daten auf dem Server bleiben erhalten.</p>
-          <button type="button" class="btn btn-danger" id="disconnect-btn">Abmelden</button>
-        </div>
-      </div>
+    ${topbarHtml({ backHref: "#/", backLabel: "Fahrzeuge", title: "Einstellungen" })}
+    <main class="page">
+      <header class="page-header"><h1 class="page-title">Einstellungen</h1></header>
 
       <div id="settings-message"></div>
 
+      <section class="section">
+        <h2 class="section-label section-head">Synchronisierung</h2>
+        <div class="group">
+          <div class="row kv">
+            <span class="kv-label">Server</span>
+            <span id="server-status" class="kv-value sync-state" style="justify-content:flex-end"><span class="dot server-status-dot"></span><span class="server-status-text">Prüfe…</span></span>
+          </div>
+          <div class="row kv"><span class="kv-label">Zuletzt abgeglichen</span><span class="kv-value" id="last-sync-time">${lastSync ? new Date(lastSync).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "Noch nie"}</span></div>
+          <div class="row kv"><span class="kv-label">Noch nicht übertragen</span><span class="kv-value">${pending === 0 ? "Nichts" : pending === 1 ? "1 Änderung" : `${pending} Änderungen`}</span></div>
+          <button type="button" class="row" id="manual-sync-btn" style="color:var(--accent);font-weight:500">Jetzt abgleichen</button>
+        </div>
+        <p id="manual-sync-result" class="section-foot inline-result" aria-live="polite"></p>
+      </section>
+
+      <section class="section" id="account-card">
+        <h2 class="section-label section-head">Konto</h2>
+        <div class="group">
+          <div class="row"><span class="row-main"><span class="row-sub row-sub-wrap" id="account-info" style="color:var(--text)">${accountInfoHtml(account)}</span></span></div>
+          ${account?.type === "user" ? `
+          <details class="disclosure">
+            <summary>Passwort ändern${icon("chevron", 18, 2)}</summary>
+            <form id="password-form" class="disclosure-body">
+              <div class="field"><label for="pw-current">Aktuelles Passwort</label><input id="pw-current" type="password" name="current_password" autocomplete="current-password" required></div>
+              <div class="field"><label for="pw-new">Neues Passwort</label><input id="pw-new" type="password" name="new_password" autocomplete="new-password" minlength="10" required></div>
+              <div class="field"><label for="pw-repeat">Neues Passwort wiederholen</label><input id="pw-repeat" type="password" name="repeat_password" autocomplete="new-password" minlength="10" required></div>
+              <p class="field-hint">Mindestens 10 Zeichen. Deine anderen Geräte werden danach abgemeldet.</p>
+              <button type="submit" class="btn btn-primary">Passwort ändern</button>
+              <p id="password-result" class="inline-result" aria-live="polite"></p>
+            </form>
+          </details>` : ""}
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-label section-head">Angemeldete Geräte</h2>
+        <div id="devices-list" class="group"><div class="row"><span class="row-sub">Wird geladen…</span></div></div>
+      </section>
+
+      <section class="section" id="users-card" ${account?.is_admin ? "" : "hidden"}>
+        <h2 class="section-label section-head">Benutzer</h2>
+        <div class="group">
+          <div id="users-list"><div class="row"><span class="row-sub">Wird geladen…</span></div></div>
+          <details class="disclosure">
+            <summary>Benutzer hinzufügen${icon("chevron", 18, 2)}</summary>
+            <form id="user-add-form" class="disclosure-body">
+              <div class="field"><label for="ua-name">Benutzername</label><input id="ua-name" type="text" name="username" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" required pattern="[A-Za-z0-9._-]{3,50}"></div>
+              <div class="field"><label for="ua-pw">Passwort</label><input id="ua-pw" type="password" name="password" autocomplete="new-password" minlength="10" required></div>
+              <label class="switch-row"><span>Administrator</span><span class="switch"><input type="checkbox" name="is_admin"><span class="switch-track"></span></span></label>
+              <button type="submit" class="btn btn-primary">Benutzer anlegen</button>
+              <p id="user-add-result" class="inline-result" aria-live="polite"></p>
+            </form>
+          </details>
+        </div>
+        <p class="section-foot">Alle Benutzer sehen dieselben Fahrzeuge. Administratoren verwalten zusätzlich Benutzer und Geräte.</p>
+      </section>
+
+      <section class="section">
+        <h2 class="section-label section-head">Vorwarnung</h2>
+        <form id="due-settings-form" class="group">
+          <div class="disclosure-body" style="padding-top:16px">
+            <div class="field-row">
+              <div class="field"><label for="due-soon-days">Wartung nach Datum</label><input id="due-soon-days" type="number" inputmode="numeric" min="0" max="365" step="1" name="due_soon_days" value="${dueSettings.due_soon_days}" required><span class="field-hint">Tage vorher</span></div>
+              <div class="field"><label for="due-soon-km">Wartung nach km</label><input id="due-soon-km" type="number" inputmode="numeric" min="0" max="100000" step="1" name="due_soon_km" value="${dueSettings.due_soon_km}" required><span class="field-hint">km vorher</span></div>
+            </div>
+            <div class="field"><label for="due-soon-days-hu">Hauptuntersuchung</label><input id="due-soon-days-hu" type="number" inputmode="numeric" min="0" max="365" step="1" name="due_soon_days_hu" value="${dueSettings.due_soon_days_hu}" required><span class="field-hint">Tage vor Monatsende</span></div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-tinted" id="due-settings-reset">Standardwerte</button>
+              <button type="submit" class="btn btn-primary">Sichern</button>
+            </div>
+            <p id="due-settings-result" class="inline-result" aria-live="polite"></p>
+          </div>
+        </form>
+        <p class="section-foot">Ab wann ein Termin unter „Anstehend“ erscheint. Gilt für alle Geräte. Standard: ${DUE_SETTING_DEFAULTS.due_soon_days} Tage, ${new Intl.NumberFormat("de-DE").format(DUE_SETTING_DEFAULTS.due_soon_km)} km, HU ${DUE_SETTING_DEFAULTS.due_soon_days_hu} Tage.</p>
+      </section>
+
+      <section class="section">
+        <h2 class="section-label section-head">Wartungsbericht (PDF)</h2>
+        <div class="group">
+          <div class="disclosure-body" style="padding-top:16px">
+            <div class="field"><label for="pdf-vehicle-select">Fahrzeug</label><select id="pdf-vehicle-select" ${vehicles.length ? "" : "disabled"}>${vehicles.length ? vehicles.map(v => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name || "Fahrzeug")}</option>`).join("") : `<option value="">Keine Fahrzeuge vorhanden</option>`}</select></div>
+            <button type="button" class="btn btn-primary" id="pdf-export-btn" ${vehicles.length ? "" : "disabled"}>PDF erstellen</button>
+            <p id="pdf-export-result" class="inline-result" aria-live="polite"></p>
+          </div>
+        </div>
+        <p class="section-foot">Fahrzeugdaten ohne Kosten und die komplette Wartungshistorie, mit angehängten Dokumenten. Ideal für den Verkauf.</p>
+      </section>
+
+      <section class="section">
+        <h2 class="section-label section-head">Datensicherung</h2>
+        <div class="group">
+          <button type="button" class="row" id="export-btn"><span class="row-main"><span class="row-title" style="font-weight:500">Backup herunterladen</span></span>${chevron}</button>
+          <details class="disclosure" id="import-card" ${account && !account.is_admin ? "hidden" : ""}>
+            <summary>Backup einspielen${icon("chevron", 18, 2)}</summary>
+            <div class="disclosure-body">
+              <div class="field"><label for="import-file">ZIP- oder JSON-Datei</label><input type="file" id="import-file" accept=".zip,.json,application/zip,application/json"></div>
+              <label class="switch-row"><span>Vorhandene Daten vorher löschen</span><span class="switch"><input type="checkbox" id="import-clear"><span class="switch-track"></span></span></label>
+              <button type="button" class="btn btn-primary" id="import-btn">Einspielen</button>
+            </div>
+          </details>
+        </div>
+        <p class="section-foot">Das Backup ist eine ZIP-Datei mit allen Fahrzeugen, Wartungen, Notizen, Fotos und Dokumenten.</p>
+      </section>
+
+      <section class="section">
+        <div class="group">
+          <button type="button" class="row" id="disconnect-btn" style="justify-content:center;color:var(--danger);font-weight:500">Abmelden</button>
+        </div>
+        <p class="section-foot">Entfernt alle Daten von diesem Gerät. Auf dem Server bleibt alles erhalten.</p>
+      </section>
     </main>`;
 }
 
@@ -2067,18 +2234,12 @@ async function updateServerStatus() {
   const dot = status.querySelector(".server-status-dot");
   const text = status.querySelector(".server-status-text");
 
-  text.textContent = "Prüfe Verbindung…";
-  status.className = "server-status checking";
-
   const online = await checkServerConnection();
+  if (!document.body.contains(status)) return;
 
-  if (online) {
-    status.className = "server-status online";
-    text.textContent = "Online";
-  } else {
-    status.className = "server-status offline";
-    text.textContent = "Offline";
-  }
+  dot.className = `dot server-status-dot ${online ? "dot-ok" : "dot-overdue"}`;
+  text.textContent = online ? "Verbunden" : "Nicht erreichbar";
+  text.className = `server-status-text status-text ${online ? "status-ok" : "status-overdue"}`;
 }
 
 
@@ -2144,17 +2305,20 @@ function bindCurrentView(route) {
 function bindVehicleDetail() {
   const vehicleId = parseRoute().vehicleId;
   const addVehicleFiles = async (input) => {
-    for (const file of Array.from(input?.files || [])) {
-      await createAttachment(vehicleId, file, { isVehicleImage: false });
-    }
+    const files = Array.from(input?.files || []);
     if (input) input.value = "";
+    if (!files.length) return;
+    for (const file of files) {
+      await createAttachment(vehicleId, file, { isVehicleImage: false, title: defaultFileTitle(file) });
+    }
+    toast(files.length === 1 ? "Datei hinzugefügt" : `${files.length} Dateien hinzugefügt`);
   };
   ["vehicle-attachment-camera", "vehicle-attachment-images", "vehicle-attachment-documents"].forEach(id => {
     document.getElementById(id)?.addEventListener("change", e => addVehicleFiles(e.target));
   });
   document.querySelectorAll('[data-action="delete-vehicle"]').forEach(btn => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Fahrzeug wirklich löschen?")) return;
+      if (!confirm("Fahrzeug mit allen Wartungen, Notizen und Dateien löschen? Das lässt sich nicht rückgängig machen.")) return;
       await deleteVehicle(btn.dataset.id);
       location.hash = "#/";
     });
@@ -2224,7 +2388,7 @@ function bindVehicleForm() {
     e.preventDefault();
     const raw = readFormData(form);
     if (!!raw.hu_month !== !!raw.hu_year) {
-      alert("Bitte für die nächste HU sowohl Monat als auch Jahr auswählen – oder beides leer lassen.");
+      alert("Für die nächste HU bitte Monat und Jahr wählen oder beides auf „Kein Termin“ lassen.");
       return;
     }
     const fields = {
@@ -2376,9 +2540,10 @@ function bindSettings() {
       settings[key] = value;
     }
     const status = await saveDueSettings(settings);
-    if (dueResult) dueResult.textContent = status === "ok"
-      ? "Gespeichert."
-      : "Auf diesem Gerät gespeichert – wird an den Server übertragen, sobald wieder Verbindung besteht.";
+    if (dueResult) {
+      dueResult.textContent = status === "ok" ? "" : "Auf diesem Gerät gesichert. Wird übertragen, sobald wieder Verbindung besteht.";
+      if (status === "ok") toast("Vorwarnung gesichert");
+    }
   });
   document.getElementById("due-settings-reset")?.addEventListener("click", () => {
     for (const [key, value] of Object.entries(DUE_SETTING_DEFAULTS)) {
@@ -2396,8 +2561,8 @@ function bindSettings() {
     const vehicleName = vehicleSelect?.selectedOptions?.[0]?.textContent || "Fahrzeug";
     if (!vehicleId) return;
     btn.disabled = true;
-    btn.textContent = "PDF wird erstellt…";
-    if (result) result.textContent = "Bericht wird erstellt…";
+    btn.textContent = "Wird erstellt…";
+    if (result) result.textContent = "";
     try {
       const response = await fetch(`/api/vehicles/${encodeURIComponent(vehicleId)}/export.pdf`, { headers: { "Authorization": `Bearer ${getToken()}` } });
       if (!response.ok) {
@@ -2413,34 +2578,37 @@ function bindSettings() {
       link.download = `${safeName}_Wartungsbericht.pdf`;
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      if (result) result.textContent = "PDF wurde erstellt und heruntergeladen.";
+      toast("Bericht heruntergeladen");
     } catch (err) {
       if (result) result.textContent = `PDF-Export fehlgeschlagen: ${err.message || err}`;
     } finally {
       btn.disabled = false;
-      btn.textContent = "PDF exportieren";
+      btn.textContent = "PDF erstellen";
     }
   });
 
   document.getElementById("manual-sync-btn").addEventListener("click", async () => {
     const btn = document.getElementById("manual-sync-btn");
     const result = document.getElementById("manual-sync-result");
-    if (result) result.textContent = "Synchronisiere…";
+    if (result) result.textContent = "";
+    if (btn) btn.textContent = "Gleiche ab…";
     if (btn) btn.disabled = true;
     try {
       const status = await sync({ rerender: true, manual: true });
-      if (result) result.textContent = status === "skipped" ? "Nicht synchronisiert: offline oder kein Token." : "Synchronisierung erfolgreich abgeschlossen.";
+      if (result) result.textContent = status === "skipped" ? "Nicht abgeglichen: Du bist offline." : "";
+      if (status !== "skipped") toast("Alles abgeglichen");
     } catch (err) {
-      if (result) result.textContent = `Synchronisierung fehlgeschlagen: ${err.message || err}`;
+      if (result) result.textContent = `Abgleich fehlgeschlagen: ${err.message || err}`;
     } finally {
-      if (btn) btn.disabled = false;
+      const fresh = document.getElementById("manual-sync-btn");
+      if (fresh) { fresh.disabled = false; fresh.textContent = "Jetzt abgleichen"; }
     }
   });
 
   document.getElementById("export-btn").addEventListener("click", async () => {
     const btn = document.getElementById("export-btn");
     try {
-      if (btn) { btn.disabled = true; btn.textContent = "Export wird erstellt…"; }
+      if (btn) { btn.disabled = true; }
       const res = await fetch("/api/backup/export", {
         headers: { "Authorization": `Bearer ${getToken()}` }
       });
@@ -2458,11 +2626,11 @@ function bindSettings() {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      msgBox.innerHTML = `<div class="message success">ZIP-Backup erfolgreich erstellt. Fahrzeuge, Wartungen, Notizen, Bilder und Dokumente sind enthalten.</div>`;
+      toast("Backup heruntergeladen");
     } catch (err) {
       msgBox.innerHTML = `<div class="message error">${escapeHtml(err.message)}</div>`;
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "Backup herunterladen"; }
+      if (btn) { btn.disabled = false; }
     }
   });
 
@@ -2475,7 +2643,7 @@ function bindSettings() {
       return;
     }
     try {
-      if (btn) { btn.disabled = true; btn.textContent = "Import läuft…"; }
+      if (btn) { btn.disabled = true; btn.textContent = "Wird eingespielt…"; }
       const form = new FormData();
       form.append("file", file, file.name);
       form.append("clear_existing", document.getElementById("import-clear").checked ? "true" : "false");
@@ -2493,7 +2661,7 @@ function bindSettings() {
     } catch (err) {
       msgBox.innerHTML = `<div class="message error">Import fehlgeschlagen: ${escapeHtml(err.message)}</div>`;
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "Import starten"; }
+      if (btn) { btn.disabled = false; btn.textContent = "Einspielen"; }
     }
   });
 

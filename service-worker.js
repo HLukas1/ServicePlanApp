@@ -7,7 +7,7 @@
 // - app.js und style.css werden mit einer Versionskennung (?v=...) geladen.
 //   Neue Version = neue URL, alte Kopien werden automatisch aufgeräumt.
 
-const CACHE_NAME = "serviceplan-shell-v15";
+const CACHE_NAME = "serviceplan-shell-v16";
 const NAVIGATION_TIMEOUT_MS = 4000;
 
 const SHELL_FILES = [
