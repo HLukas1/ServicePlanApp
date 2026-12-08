@@ -1,5 +1,16 @@
 # Changelog
 
+## 7.3.0 – Benutzer und Anmeldung
+
+- Anmeldung mit Benutzername und Passwort; jedes Gerät erhält einen eigenen Geräte-Schlüssel (auf dem Server nur als SHA-256-Hash gespeichert).
+- Alle Benutzer sehen dieselben Fahrzeuge.
+- Einstellungen: Konto (Passwort ändern), Angemeldete Geräte (einzeln abmelden), Benutzerverwaltung für Administratoren (anlegen, Passwort zurücksetzen, Admin-Rechte, deaktivieren, löschen).
+- Passwörter als scrypt-Hash, mindestens 10 Zeichen; Sperre bei Fehlversuchen gilt auch für Anmeldungen.
+- Das bisherige Geräte-Token bleibt als Notfallzugang (Administrator) erhalten und lässt sich mit `SERVICEPLAN_ALLOW_MASTER_TOKEN=0` abschalten.
+- Neues Skript `scripts/benutzer.sh` (anlegen, passwort, liste).
+- „Gerät trennen“ heißt jetzt „Abmelden“, meldet das Gerät auch auf dem Server ab und warnt vor nicht übertragenen Änderungen.
+- Fehler aus 7.2.0 behoben: Löschen (leere Antworten) wurde fälschlich als abgelaufene Proxy-Anmeldung gewertet und blockierte den Sync.
+
 ## 7.2.0 – Sicherheit
 
 - Zeitkonstanter Token-Vergleich und Sperre nach 10 Fehlversuchen in 10 Minuten (15 Minuten je IP).

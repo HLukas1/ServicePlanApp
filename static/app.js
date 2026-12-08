@@ -130,6 +130,8 @@ function getToken() {
 }
 
 function isProxyLoginResponse(res) {
+  // 204 = erfolgreiche Antwort ohne Inhalt (z.B. nach dem Löschen) – nie eine Login-Seite.
+  if (res.status === 204) return false;
   if (res.status === 401 || res.status === 403) {
     return !res.headers.get("X-ServicePlan-Auth") && !(res.headers.get("Content-Type") || "").includes("application/json");
   }
@@ -144,6 +146,7 @@ function isProxyLoginResponse(res) {
 function checkAuthResponse(res) {
   if (res.status === 401 && res.headers.get("X-ServicePlan-Auth") === "invalid-token") {
     localStorage.removeItem("apiToken");
+    localStorage.removeItem("account");
     const err = new Error("Nicht autorisiert");
     err.code = 401;
     throw err;
@@ -909,7 +912,27 @@ const iconPencil = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" 
 const iconTrash = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 7h16M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m2 0-.8 12a2 2 0 0 1-2 1.9H8.8a2 2 0 0 1-2-1.9L6 7h12Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const iconPlus = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
-// ---------- Token-Screen ----------
+// ---------- Anmeldung ----------
+
+function guessDeviceName() {
+  const ua = navigator.userAgent || "";
+  const device = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android"
+    : /Macintosh/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows-PC" : /Linux/.test(ua) ? "Linux-PC" : "Gerät";
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome"
+    : /Safari\//.test(ua) ? "Safari" : "";
+  return browser ? `${device} (${browser})` : device;
+}
+
+function getAccount() {
+  try { return JSON.parse(localStorage.getItem("account") || "null"); } catch (_) { return null; }
+}
+
+function setAccount(account) {
+  try {
+    if (account) localStorage.setItem("account", JSON.stringify(account));
+    else localStorage.removeItem("account");
+  } catch (_) {}
+}
 
 function renderTokenScreen() {
   return `<main class="container container-narrow login-page">
@@ -918,41 +941,94 @@ function renderTokenScreen() {
       <h1>ServicePlanAPP</h1>
     </div>
     <p class="subtitle" style="text-align:center; margin-bottom:20px;">
-      Gerät mit deinem Server verbinden
+      Anmelden, um dieses Gerät mit deinem Server zu verbinden
     </p>
     <div id="token-message"></div>
-    <form id="token-form" class="form-card">
+    <form id="login-form" class="form-card">
       <div class="form-section">
         <div class="field">
-          <label for="token-input">Geräte-Token</label>
-          <input id="token-input" type="password" name="token" autocomplete="off" required autofocus>
+          <label for="login-username">Benutzername</label>
+          <input id="login-username" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+        </div>
+        <div class="field">
+          <label for="login-password">Passwort</label>
+          <input id="login-password" type="password" name="password" autocomplete="current-password" required>
+        </div>
+        <div class="field">
+          <label for="login-device">Name dieses Geräts</label>
+          <input id="login-device" type="text" name="device_name" maxlength="100" value="${escapeHtml(guessDeviceName())}">
+          <p class="field-hint">Erscheint in den Einstellungen unter „Angemeldete Geräte“.</p>
         </div>
       </div>
       <div class="form-buttons">
-        <button type="submit" class="btn btn-primary">Verbinden</button>
+        <button type="submit" class="btn btn-primary">Anmelden</button>
       </div>
     </form>
+
+    <details class="login-token-details">
+      <summary>Stattdessen mit Geräte-Token verbinden (Notfallzugang)</summary>
+      <form id="token-form" class="form-card">
+        <div class="form-section">
+          <div class="field">
+            <label for="token-input">Geräte-Token</label>
+            <input id="token-input" type="password" name="token" autocomplete="off" required>
+            <p class="field-hint">Steht auf dem Server in <code>/etc/serviceplan.env</code> (Teil nach dem <code>=</code>).</p>
+          </div>
+        </div>
+        <div class="form-buttons">
+          <button type="submit" class="btn btn-secondary">Mit Token verbinden</button>
+        </div>
+      </form>
+    </details>
   </main>`;
 }
 
+async function finishLogin() {
+  location.hash = "#/";
+  await renderCurrentRoute();
+  sync();
+}
+
 function bindTokenScreen() {
-  const form = document.getElementById("token-form");
-  form.addEventListener("submit", async (e) => {
+  const msgBox = document.getElementById("token-message");
+  const showError = (text) => { msgBox.innerHTML = `<div class="message error">${escapeHtml(text)}</div>`; };
+
+  document.getElementById("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const btn = form.querySelector('button[type="submit"]');
+    const raw = readFormData(form);
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: raw.username.trim(), password: raw.password, device_name: raw.device_name })
+      });
+      if (isProxyLoginResponse(res)) throw new Error("Anmeldung am vorgeschalteten Login abgelaufen – bitte Seite neu laden.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
+      localStorage.setItem("apiToken", data.token);
+      setAccount(data.account);
+      await finishLogin();
+    } catch (err) {
+      showError(err.message === "Failed to fetch" ? "Server nicht erreichbar." : err.message);
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("token-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const token = document.getElementById("token-input").value.trim();
     if (!token) return;
-
     localStorage.setItem("apiToken", token);
-
-    const msgBox = document.getElementById("token-message");
     try {
-      await apiFetch("/api/sync");
-      location.hash = "#/";
-      await renderCurrentRoute();
-      sync();
+      setAccount(await apiFetch("/api/auth/me"));
+      await finishLogin();
     } catch (err) {
       localStorage.removeItem("apiToken");
-      msgBox.innerHTML = `<div class="message error">Verbindung fehlgeschlagen: ${escapeHtml(err.message)}</div>`;
+      setAccount(null);
+      showError(`Verbindung fehlgeschlagen: ${err.message}`);
     }
   });
 }
@@ -1614,6 +1690,139 @@ async function renderNoteFormView(vehicleId, noteId) {
 
 // ---------- Einstellungen ----------
 
+function accountInfoHtml(account) {
+  if (!account) return "Kontoinformationen werden geladen…";
+  if (account.type === "master") {
+    return "Verbunden mit dem <strong>Notfall-Token</strong> (Administrator). Lege unter „Benutzer“ ein eigenes Konto an und melde dich damit an.";
+  }
+  return `Angemeldet als <strong>${escapeHtml(account.username)}</strong>${account.is_admin ? " (Administrator)" : ""}.`;
+}
+
+function formatDateTime(iso) {
+  return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–";
+}
+
+async function loadAccountSection() {
+  const devicesBox = document.getElementById("devices-list");
+  if (!devicesBox) return;
+  if (!navigator.onLine) {
+    devicesBox.innerHTML = `<p class="empty-hint">Nur mit Verbindung zum Server verfügbar.</p>`;
+    return;
+  }
+  try {
+    const account = await apiFetch("/api/auth/me");
+    setAccount(account);
+    const info = document.getElementById("account-info");
+    if (info) info.innerHTML = accountInfoHtml(account);
+    document.getElementById("users-card")?.toggleAttribute("hidden", !account.is_admin);
+
+    const devices = await apiFetch("/api/auth/devices");
+    devicesBox.innerHTML = devices.length ? devices.map(d => `
+      <div class="account-row">
+        <div class="account-row-main">
+          <strong>${escapeHtml(d.name)}${d.current ? ` <span class="chip chip-accent">Dieses Gerät</span>` : ""}</strong>
+          <small>${account.is_admin ? `${escapeHtml(d.username || "")} · ` : ""}zuletzt aktiv ${formatDateTime(d.last_used_at)} · angemeldet ${formatDateTime(d.created_at)}</small>
+        </div>
+        ${d.current ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-action="revoke-device" data-id="${escapeHtml(d.id)}">Abmelden</button>`}
+      </div>`).join("") : `<p class="empty-hint">Keine Geräte mit Benutzeranmeldung.</p>`;
+
+    if (account.is_admin) await loadUsers(account);
+  } catch (err) {
+    devicesBox.innerHTML = `<p class="empty-hint">Konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function loadUsers(account) {
+  const box = document.getElementById("users-list");
+  if (!box) return;
+  const users = await apiFetch("/api/users");
+  box.innerHTML = users.length ? users.map(u => {
+    const self = account.type === "user" && account.user_id === u.id;
+    return `<div class="account-row">
+      <div class="account-row-main">
+        <strong>${escapeHtml(u.username)}${self ? ` <span class="chip chip-accent">Du</span>` : ""}</strong>
+        <small>${u.is_admin ? "Administrator" : "Benutzer"}${u.active ? "" : " · deaktiviert"}</small>
+      </div>
+      <div class="account-row-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-action="user-reset-password" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Passwort</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="user-toggle-admin" data-id="${u.id}" data-admin="${u.is_admin ? 1 : 0}">${u.is_admin ? "Admin entziehen" : "Zum Admin"}</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="user-toggle-active" data-id="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? "Deaktivieren" : "Aktivieren"}</button>
+        <button type="button" class="btn btn-danger btn-sm" data-action="user-delete" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Löschen</button>
+      </div>
+    </div>`;
+  }).join("") : `<p class="empty-hint">Noch keine Benutzer angelegt.</p>`;
+}
+
+function bindAccountSection() {
+  loadAccountSection();
+
+  document.getElementById("password-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const result = document.getElementById("password-result");
+    const raw = readFormData(form);
+    if (raw.new_password !== raw.repeat_password) { result.textContent = "Die neuen Passwörter stimmen nicht überein."; return; }
+    try {
+      const data = await apiFetch("/api/auth/password", { method: "PUT", body: { current_password: raw.current_password, new_password: raw.new_password } });
+      form.reset();
+      result.textContent = `Passwort geändert.${data.signed_out_devices ? ` ${data.signed_out_devices} andere(s) Gerät(e) abgemeldet.` : ""}`;
+      loadAccountSection();
+    } catch (err) { result.textContent = err.message; }
+  });
+
+  document.getElementById("user-add-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const result = document.getElementById("user-add-result");
+    const raw = readFormData(form);
+    try {
+      const user = await apiFetch("/api/users", { method: "POST", body: { username: raw.username.trim(), password: raw.password, is_admin: !!raw.is_admin } });
+      form.reset();
+      result.textContent = `Benutzer „${user.username}“ angelegt.`;
+      loadAccountSection();
+    } catch (err) { result.textContent = err.message; }
+  });
+
+  document.getElementById("account-card")?.closest("main")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-action]");
+    if (!btn) return;
+    const id = btn.dataset.id;
+    try {
+      switch (btn.dataset.action) {
+        case "revoke-device":
+          if (!confirm("Dieses Gerät abmelden?")) return;
+          await apiFetch(`/api/auth/devices/${id}`, { method: "DELETE" });
+          break;
+        case "user-reset-password": {
+          const pw = prompt(`Neues Passwort für „${btn.dataset.name}“ (mindestens 10 Zeichen).\nAlle Geräte dieses Benutzers werden abgemeldet.`);
+          if (!pw) return;
+          await apiFetch(`/api/users/${id}`, { method: "PUT", body: { password: pw } });
+          alert("Passwort gesetzt.");
+          break;
+        }
+        case "user-toggle-admin":
+          await apiFetch(`/api/users/${id}`, { method: "PUT", body: { is_admin: btn.dataset.admin !== "1" } });
+          break;
+        case "user-toggle-active":
+          if (btn.dataset.active === "1" && !confirm("Benutzer deaktivieren? Alle seine Geräte werden abgemeldet.")) return;
+          await apiFetch(`/api/users/${id}`, { method: "PUT", body: { active: btn.dataset.active !== "1" } });
+          break;
+        case "user-delete":
+          if (!confirm(`Benutzer „${btn.dataset.name}“ wirklich löschen? Die Fahrzeugdaten bleiben erhalten.`)) return;
+          await apiFetch(`/api/users/${id}`, { method: "DELETE" });
+          break;
+        default:
+          return;
+      }
+      if (!getToken()) { await renderCurrentRoute(); return; }
+      await loadAccountSection();
+    } catch (err) {
+      if (!getToken()) { await renderCurrentRoute(); return; }
+      alert(err.message);
+    }
+  });
+}
+
 async function renderSettingsView() {
   const pending = (await idbGetAll("queue")).length;
   const vehicles = (await idbGetAll("vehicles")).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
@@ -1640,6 +1849,44 @@ async function renderSettingsView() {
             <button type="button" class="btn btn-primary" id="manual-sync-btn">Jetzt synchronisieren</button>
           <div id="manual-sync-result" class="sync-result" aria-live="polite"></div>
           </div>
+        </div>
+
+        <div class="card" id="account-card">
+          <h3 class="card-title">Konto</h3>
+          <p class="card-text" id="account-info">${accountInfoHtml(getAccount())}</p>
+          ${getAccount()?.type === "user" ? `
+          <details class="settings-details">
+            <summary>Passwort ändern</summary>
+            <form id="password-form">
+              <div class="field"><label for="pw-current">Aktuelles Passwort</label><input id="pw-current" type="password" name="current_password" autocomplete="current-password" required></div>
+              <div class="field"><label for="pw-new">Neues Passwort</label><input id="pw-new" type="password" name="new_password" autocomplete="new-password" minlength="10" required></div>
+              <div class="field"><label for="pw-repeat">Neues Passwort wiederholen</label><input id="pw-repeat" type="password" name="repeat_password" autocomplete="new-password" minlength="10" required></div>
+              <p class="field-hint">Mindestens 10 Zeichen. Alle anderen Geräte dieses Kontos werden danach abgemeldet.</p>
+              <div class="form-buttons"><button type="submit" class="btn btn-primary">Passwort ändern</button></div>
+              <div id="password-result" class="sync-result" aria-live="polite"></div>
+            </form>
+          </details>` : ""}
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Angemeldete Geräte</h3>
+          <div id="devices-list" class="account-list"><p class="empty-hint">Wird geladen…</p></div>
+        </div>
+
+        <div class="card" id="users-card" ${getAccount()?.is_admin ? "" : "hidden"}>
+          <h3 class="card-title">Benutzer</h3>
+          <p class="card-text">Alle Benutzer sehen dieselben Fahrzeuge. Administratoren können zusätzlich Benutzer und Geräte verwalten.</p>
+          <div id="users-list" class="account-list"><p class="empty-hint">Wird geladen…</p></div>
+          <details class="settings-details">
+            <summary>Benutzer hinzufügen</summary>
+            <form id="user-add-form">
+              <div class="field"><label for="ua-name">Benutzername</label><input id="ua-name" type="text" name="username" autocapitalize="none" spellcheck="false" autocomplete="off" required pattern="[A-Za-z0-9._-]{3,50}"></div>
+              <div class="field"><label for="ua-pw">Passwort</label><input id="ua-pw" type="password" name="password" autocomplete="new-password" minlength="10" required></div>
+              <label class="check-item check-item-plain"><input type="checkbox" name="is_admin"><span>Administrator</span></label>
+              <div class="form-buttons"><button type="submit" class="btn btn-primary">Benutzer anlegen</button></div>
+              <div id="user-add-result" class="sync-result" aria-live="polite"></div>
+            </form>
+          </details>
         </div>
 
         <div class="card">
@@ -1690,9 +1937,9 @@ async function renderSettingsView() {
         </div>
 
         <div class="card">
-          <h3 class="card-title">Gerät trennen</h3>
-          <p class="card-text">Entfernt das Token und alle lokal gespeicherten Daten von diesem Handy. Die Serverdaten bleiben erhalten.</p>
-          <button type="button" class="btn btn-danger" id="disconnect-btn">Gerät trennen</button>
+          <h3 class="card-title">Abmelden</h3>
+          <p class="card-text">Meldet dieses Gerät ab und entfernt alle lokal gespeicherten Daten. Die Daten auf dem Server bleiben erhalten.</p>
+          <button type="button" class="btn btn-danger" id="disconnect-btn">Abmelden</button>
         </div>
       </div>
 
@@ -1989,6 +2236,7 @@ function bindNoteForm() {
 
 function bindSettings() {
   const msgBox = document.getElementById("settings-message");
+  bindAccountSection();
 
   updateServerStatus();
 
@@ -2138,7 +2386,18 @@ function bindSettings() {
   });
 
   document.getElementById("disconnect-btn").addEventListener("click", async () => {
-    if (!confirm("Gerät wirklich trennen? Alle lokalen Daten auf diesem Handy werden gelöscht.")) return;
+    const pendingCount = (await idbGetAll("queue")).length;
+    const warning = pendingCount
+      ? `Achtung: ${pendingCount} Änderung(en) wurden noch nicht an den Server übertragen und gehen verloren.\n\n`
+      : "";
+    if (!confirm(`${warning}Wirklich abmelden? Alle lokalen Daten auf diesem Gerät werden gelöscht.`)) return;
+    // Geräte-Schlüssel auf dem Server ungültig machen (wenn erreichbar).
+    if (getAccount()?.type === "user" && navigator.onLine) {
+      try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch (_) { /* trotzdem lokal abmelden */ }
+    }
+    await idbClear("attachments");
+    try { await idbClear("attachmentBlobs"); } catch (_) {}
+    localStorage.removeItem("account");
     await idbClear("vehicles");
     await idbClear("services");
     await idbClear("notes");

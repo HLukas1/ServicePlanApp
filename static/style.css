@@ -1303,3 +1303,87 @@ button:disabled { opacity: .6; cursor: wait; }
     .due-row { flex-wrap: wrap; }
     .due-badge { margin-left: 32px; }
 }
+
+/* ---------- Anmeldung, Konto & Benutzer ---------- */
+
+.login-token-details {
+    margin-top: 18px;
+}
+
+.login-token-details > summary,
+.settings-details > summary {
+    cursor: pointer;
+    color: var(--color-primary);
+    font-weight: 600;
+    font-size: 14px;
+    padding: 6px 0;
+}
+
+.login-token-details > summary {
+    text-align: center;
+    color: var(--color-text-muted);
+    font-weight: 500;
+}
+
+.login-token-details[open] > summary {
+    margin-bottom: 12px;
+}
+
+.settings-details {
+    margin-top: 12px;
+    border-top: 1px solid var(--color-border);
+    padding-top: 8px;
+}
+
+.settings-details form {
+    margin-top: 10px;
+}
+
+.account-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.account-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    background: var(--color-bg);
+    border-radius: var(--radius-sm);
+}
+
+.account-row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.account-row-main small {
+    color: var(--color-text-muted);
+    font-size: 12.5px;
+}
+
+.account-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.btn.btn-sm {
+    padding: 6px 10px;
+    font-size: 12.5px;
+    min-height: 0;
+}
+
+.login-page code,
+.card code {
+    font-size: 0.92em;
+    background: var(--color-bg);
+    padding: 1px 5px;
+    border-radius: 4px;
+}

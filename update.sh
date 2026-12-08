@@ -46,4 +46,5 @@ systemctl daemon-reload
 systemctl restart serviceplan.service
 
 echo "ServicePlan wurde aktualisiert."
+echo "Benutzer verwalten: sudo $APP_DIR/scripts/benutzer.sh liste | anlegen NAME [--admin] | passwort NAME"
 systemctl --no-pager --full status serviceplan.service

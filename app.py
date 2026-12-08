@@ -11,6 +11,7 @@ import calendar
 import hmac
 import threading
 import time
+import secrets
 
 from flask import (
     Flask,
@@ -19,12 +20,14 @@ from flask import (
     render_template,
     abort,
     Response,
-    send_file
+    send_file,
+    g
 )
 from flask import send_from_directory
 from werkzeug.exceptions import HTTPException
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import generate_password_hash, check_password_hash
 
 
 app = Flask(__name__)
@@ -71,6 +74,11 @@ if not API_TOKEN:
         "und setze ihn als SERVICEPLAN_API_TOKEN=... "
         "(z.B. in /etc/serviceplan.env)."
     )
+
+# Das Geräte-Token aus /etc/serviceplan.env ist der Notfall-/Admin-Zugang.
+# Sobald alle Geräte per Benutzer + Passwort angemeldet sind, kann es mit
+# SERVICEPLAN_ALLOW_MASTER_TOKEN=0 für die App gesperrt werden.
+ALLOW_MASTER_TOKEN = os.environ.get("SERVICEPLAN_ALLOW_MASTER_TOKEN", "1").strip().lower() not in ("0", "false", "no", "off")
 
 if len(API_TOKEN) < 32:
     app.logger.warning(
@@ -328,6 +336,83 @@ def apply_app_settings(data):
     return None
 
 
+class User(db.Model):
+
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(50), nullable=False, unique=True, index=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    is_admin = db.Column(db.Boolean, nullable=False, default=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    sessions = db.relationship("DeviceSession", backref="user", cascade="all, delete-orphan")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "username": self.username,
+            "is_admin": bool(self.is_admin),
+            "active": bool(self.active),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class DeviceSession(db.Model):
+    """Ein angemeldetes Gerät. Gespeichert wird nur der SHA-256-Hash des
+    Geräte-Schlüssels, nie der Schlüssel selbst."""
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    name = db.Column(db.String(100))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    last_used_at = db.Column(db.DateTime(timezone=True))
+
+    def to_dict(self, current_id=None):
+        return {
+            "id": self.id,
+            "user_id": self.user_id,
+            "username": self.user.username if self.user else None,
+            "name": self.name or "Unbekanntes Gerät",
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "last_used_at": self.last_used_at.isoformat() if self.last_used_at else None,
+            "current": self.id == current_id,
+        }
+
+
+USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,50}$")
+MIN_PASSWORD_LENGTH = 10
+
+
+def _hash_device_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _normalize_username(value):
+    return (value or "").strip().lower()
+
+
+def _validate_username(username):
+    if not USERNAME_RE.match(username):
+        return "Benutzername: 3–50 Zeichen, nur Kleinbuchstaben, Ziffern, Punkt, Binde- und Unterstrich."
+    return None
+
+
+def _validate_password(password):
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
+        return f"Das Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen lang sein."
+    if len(password) > 200:
+        return "Das Passwort ist zu lang (maximal 200 Zeichen)."
+    return None
+
+
+def _active_admin_count(exclude_id=None):
+    query = User.query.filter_by(is_admin=True, active=True)
+    if exclude_id is not None:
+        query = query.filter(User.id != exclude_id)
+    return query.count()
+
+
 class Attachment(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
@@ -418,15 +503,53 @@ def require_token(view):
             else ""
         )
 
-        # Zeitkonstanter Vergleich, damit die Antwortzeit nichts über das
-        # Token verrät.
-        if not token or not hmac.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
+        g.user = None
+        g.device_session = None
+        g.is_admin = False
+        g.master_token = False
+
+        # 1) Notfall-/Admin-Zugang: Token aus /etc/serviceplan.env.
+        #    Zeitkonstanter Vergleich, damit die Antwortzeit nichts verrät.
+        if token and ALLOW_MASTER_TOKEN and hmac.compare_digest(token.encode("utf-8"), API_TOKEN.encode("utf-8")):
+            g.is_admin = True
+            g.master_token = True
+            return view(*args, **kwargs)
+
+        # 2) Geräte-Schlüssel aus einer Anmeldung mit Benutzer + Passwort.
+        device = None
+        if token and len(token) <= 200:
+            device = DeviceSession.query.filter_by(token_hash=_hash_device_token(token)).first()
+        if not device or not device.user or not device.user.active:
             _register_auth_failure(client)
             abort(401)
+
+        g.user = device.user
+        g.device_session = device
+        g.is_admin = bool(device.user.is_admin)
+
+        # „Zuletzt verwendet“ nur alle paar Minuten schreiben.
+        now = datetime.now(timezone.utc)
+        last = device.last_used_at
+        if last is not None and last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        if last is None or (now - last).total_seconds() > 300:
+            device.last_used_at = now
+            db.session.commit()
 
         return view(*args, **kwargs)
 
     return wrapped
+
+
+def require_admin(view):
+
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not g.get("is_admin"):
+            abort(403)
+        return view(*args, **kwargs)
+
+    return require_token(wrapped)
 
 
 @app.errorhandler(401)
@@ -436,6 +559,11 @@ def handle_unauthorized(error):
     # Unterschied zu einem 401 eines vorgeschalteten Proxys (z.B. Authelia).
     response.headers["X-ServicePlan-Auth"] = "invalid-token"
     return response, 401
+
+
+@app.errorhandler(403)
+def handle_forbidden(error):
+    return jsonify({"error": "Dafür fehlen die Berechtigungen (nur Administratoren)."}), 403
 
 
 @app.errorhandler(429)
@@ -496,6 +624,9 @@ CONTENT_SECURITY_POLICY = "; ".join([
 @app.after_request
 def add_security_headers(response):
     headers = response.headers
+    if response.status_code == 204:
+        # Leere Antworten ohne (irreführenden) Content-Type text/html ausliefern.
+        headers.pop("Content-Type", None)
     headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
     headers.setdefault("X-Content-Type-Options", "nosniff")
     headers.setdefault("X-Frame-Options", "DENY")
@@ -528,6 +659,192 @@ def index():
     # sofort ankommen. Offline liefert der Service Worker die gespeicherte Kopie.
     response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+# ============================================================
+# API: Anmeldung, Geräte und Benutzer
+# ============================================================
+
+# Platzhalter-Hash, damit eine Anmeldung mit unbekanntem Benutzernamen gleich
+# lange dauert wie eine mit falschem Passwort.
+_DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_hex(16))
+
+
+def _create_device_session(user, device_name):
+    token = secrets.token_urlsafe(32)
+    device = DeviceSession(
+        user_id=user.id,
+        token_hash=_hash_device_token(token),
+        name=(device_name or "").strip()[:100] or "Unbekanntes Gerät",
+        last_used_at=datetime.now(timezone.utc),
+    )
+    db.session.add(device)
+    db.session.commit()
+    return token, device
+
+
+def _current_account():
+    if g.get("master_token"):
+        return {"type": "master", "username": None, "is_admin": True, "device_id": None}
+    return {
+        "type": "user",
+        "username": g.user.username,
+        "user_id": g.user.id,
+        "is_admin": bool(g.user.is_admin),
+        "device_id": g.device_session.id if g.device_session else None,
+    }
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def api_login():
+    client = request.remote_addr or "unbekannt"
+    if _auth_lockout_remaining(client) > 0:
+        abort(429)
+
+    data = request.get_json(force=True, silent=True) or {}
+    username = _normalize_username(data.get("username"))
+    password = data.get("password") if isinstance(data.get("password"), str) else ""
+
+    user = User.query.filter_by(username=username).first() if username else None
+    password_ok = check_password_hash(user.password_hash if user else _DUMMY_PASSWORD_HASH, password)
+
+    if not user or not password_ok or not user.active:
+        _register_auth_failure(client)
+        # Bewusst 400 statt 401: Ein fehlgeschlagener Login soll nicht wie ein
+        # abgelaufenes Geräte-Token behandelt werden.
+        return jsonify({"error": "Benutzername oder Passwort ist falsch."}), 400
+
+    token, device = _create_device_session(user, data.get("device_name"))
+    app.logger.info("Anmeldung: %s auf „%s“", user.username, device.name)
+    return jsonify({
+        "token": token,
+        "account": {"type": "user", "username": user.username, "user_id": user.id,
+                    "is_admin": bool(user.is_admin), "device_id": device.id},
+    })
+
+
+@app.route("/api/auth/me")
+@require_token
+def api_me():
+    return jsonify(_current_account())
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+@require_token
+def api_logout():
+    if g.device_session is not None:
+        db.session.delete(g.device_session)
+        db.session.commit()
+    return "", 204
+
+
+@app.route("/api/auth/password", methods=["PUT"])
+@require_token
+def api_change_password():
+    if g.user is None:
+        return jsonify({"error": "Mit dem Notfall-Token gibt es kein eigenes Passwort."}), 400
+    data = request.get_json(force=True, silent=True) or {}
+    if not check_password_hash(g.user.password_hash, data.get("current_password") or ""):
+        _register_auth_failure(request.remote_addr or "unbekannt")
+        return jsonify({"error": "Das aktuelle Passwort ist falsch."}), 400
+    error = _validate_password(data.get("new_password"))
+    if error:
+        return jsonify({"error": error}), 400
+    g.user.password_hash = generate_password_hash(data["new_password"])
+    # Aus Sicherheitsgründen alle ANDEREN Geräte dieses Benutzers abmelden.
+    removed = 0
+    for device in list(g.user.sessions):
+        if g.device_session is None or device.id != g.device_session.id:
+            db.session.delete(device)
+            removed += 1
+    db.session.commit()
+    return jsonify({"ok": True, "signed_out_devices": removed})
+
+
+@app.route("/api/auth/devices")
+@require_token
+def api_list_devices():
+    query = DeviceSession.query
+    if not g.is_admin:
+        query = query.filter_by(user_id=g.user.id)
+    devices = query.order_by(DeviceSession.last_used_at.desc()).all()
+    current_id = g.device_session.id if g.device_session else None
+    return jsonify([d.to_dict(current_id) for d in devices])
+
+
+@app.route("/api/auth/devices/<int:device_id>", methods=["DELETE"])
+@require_token
+def api_delete_device(device_id):
+    device = db.get_or_404(DeviceSession, device_id)
+    if not g.is_admin and device.user_id != g.user.id:
+        abort(404)
+    db.session.delete(device)
+    db.session.commit()
+    return "", 204
+
+
+@app.route("/api/users")
+@require_admin
+def api_list_users():
+    return jsonify([u.to_dict() for u in User.query.order_by(User.username).all()])
+
+
+@app.route("/api/users", methods=["POST"])
+@require_admin
+def api_create_user():
+    data = request.get_json(force=True, silent=True) or {}
+    username = _normalize_username(data.get("username"))
+    error = _validate_username(username) or _validate_password(data.get("password"))
+    if error:
+        return jsonify({"error": error}), 400
+    if User.query.filter_by(username=username).first():
+        return jsonify({"error": "Diesen Benutzernamen gibt es bereits."}), 400
+    user = User(username=username, password_hash=generate_password_hash(data["password"]),
+                is_admin=bool(data.get("is_admin")), active=True)
+    db.session.add(user)
+    db.session.commit()
+    return jsonify(user.to_dict()), 201
+
+
+@app.route("/api/users/<int:user_id>", methods=["PUT"])
+@require_admin
+def api_update_user(user_id):
+    user = db.get_or_404(User, user_id)
+    data = request.get_json(force=True, silent=True) or {}
+
+    removing_admin = ("is_admin" in data and not data["is_admin"] and user.is_admin) or \
+                     ("active" in data and not data["active"] and user.is_admin and user.active)
+    if removing_admin and _active_admin_count(exclude_id=user.id) == 0:
+        return jsonify({"error": "Es muss mindestens ein aktiver Administrator bleiben."}), 400
+
+    if "password" in data:
+        error = _validate_password(data.get("password"))
+        if error:
+            return jsonify({"error": error}), 400
+        user.password_hash = generate_password_hash(data["password"])
+        # Nach dem Zurücksetzen alle Geräte des Benutzers abmelden.
+        for device in list(user.sessions):
+            db.session.delete(device)
+    if "is_admin" in data:
+        user.is_admin = bool(data["is_admin"])
+    if "active" in data:
+        user.active = bool(data["active"])
+        if not user.active:
+            for device in list(user.sessions):
+                db.session.delete(device)
+    db.session.commit()
+    return jsonify(user.to_dict())
+
+
+@app.route("/api/users/<int:user_id>", methods=["DELETE"])
+@require_admin
+def api_delete_user(user_id):
+    user = db.get_or_404(User, user_id)
+    if user.is_admin and user.active and _active_admin_count(exclude_id=user.id) == 0:
+        return jsonify({"error": "Der letzte aktive Administrator kann nicht gelöscht werden."}), 400
+    db.session.delete(user)
+    db.session.commit()
+    return "", 204
 
 
 # ============================================================
@@ -1455,6 +1772,60 @@ def api_import():
         "note_count": len(data.get("notes", [])),
         "attachment_count": imported_attachments
     })
+
+
+# ============================================================
+# Kommandozeile: Benutzer verwalten (scripts/benutzer.sh)
+# ============================================================
+
+import click
+
+
+@app.cli.command("user-add")
+@click.argument("username")
+@click.option("--admin", is_flag=True, help="Benutzer wird Administrator.")
+@click.password_option("--password", prompt="Passwort", confirmation_prompt="Passwort wiederholen")
+def cli_user_add(username, admin, password):
+    """Legt einen Benutzer an."""
+    username = _normalize_username(username)
+    error = _validate_username(username) or _validate_password(password)
+    if error:
+        raise click.ClickException(error)
+    if User.query.filter_by(username=username).first():
+        raise click.ClickException("Diesen Benutzernamen gibt es bereits.")
+    db.session.add(User(username=username, password_hash=generate_password_hash(password), is_admin=admin, active=True))
+    db.session.commit()
+    click.echo(f"Benutzer „{username}“ angelegt{' (Administrator)' if admin else ''}.")
+
+
+@app.cli.command("user-password")
+@click.argument("username")
+@click.password_option("--password", prompt="Neues Passwort", confirmation_prompt="Passwort wiederholen")
+def cli_user_password(username, password):
+    """Setzt das Passwort eines Benutzers neu und meldet alle seine Geräte ab."""
+    user = User.query.filter_by(username=_normalize_username(username)).first()
+    if not user:
+        raise click.ClickException("Benutzer nicht gefunden.")
+    error = _validate_password(password)
+    if error:
+        raise click.ClickException(error)
+    user.password_hash = generate_password_hash(password)
+    user.active = True
+    for device in list(user.sessions):
+        db.session.delete(device)
+    db.session.commit()
+    click.echo(f"Passwort für „{user.username}“ geändert, alle Geräte abgemeldet.")
+
+
+@app.cli.command("user-list")
+def cli_user_list():
+    """Zeigt alle Benutzer."""
+    users = User.query.order_by(User.username).all()
+    if not users:
+        click.echo("Noch keine Benutzer angelegt.")
+    for user in users:
+        flags = [f for f, on in (("Admin", user.is_admin), ("deaktiviert", not user.active)) if on]
+        click.echo(f"{user.username:<30} {len(user.sessions)} Gerät(e) {' '.join(flags)}")
 
 
 # ============================================================

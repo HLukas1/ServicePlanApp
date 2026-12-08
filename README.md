@@ -81,8 +81,15 @@ Die Werte werden auf dem Server gespeichert und gelten auf allen Geräten. Mit *
 - Erstellt einen Wartungsbericht als PDF mit Fahrzeugdaten (ohne Kosten) und chronologischer Wartungshistorie. Ideal für den Verkauf eines Fahrzeugs.
 - Zugeordnete Dokumente werden am Ende angehängt.
 
+### Benutzer und Anmeldung
+- Jede Person meldet sich mit **eigenem Benutzernamen und Passwort** an. Alle Benutzer sehen **dieselben Fahrzeuge**.
+- Pro Gerät ist die Anmeldung nur **einmal** nötig. Danach arbeitet die App auch offline weiter.
+- Unter **Einstellungen → Angemeldete Geräte** siehst du alle Geräte und kannst jedes einzeln **abmelden**, z. B. wenn ein Handy verloren geht.
+- **Administratoren** legen Benutzer an, setzen Passwörter zurück, vergeben Admin-Rechte und deaktivieren oder löschen Benutzer.
+- Passwörter werden nur als sicherer Hash (scrypt) gespeichert. Nach einer Passwortänderung werden alle anderen Geräte des Benutzers abgemeldet.
+- Das **Geräte-Token** aus `/etc/serviceplan.env` bleibt als **Notfallzugang** mit Administratorrechten erhalten und lässt sich bei Bedarf abschalten.
+
 ### Mehrere Geräte und Offline-Nutzung
-- Jedes Gerät verbindet sich einmalig mit dem **Geräte-Token** des Servers.
 - Änderungen werden automatisch mit dem Server abgeglichen und erscheinen auf allen Geräten.
 - Ohne Verbindung (z. B. in der Werkstatt-Tiefgarage) speichert die App Änderungen auf dem Gerät und überträgt sie, sobald wieder Verbindung besteht.
 - Die App lässt sich auf dem Handy wie eine normale App zum Startbildschirm hinzufügen (PWA).
@@ -188,7 +195,15 @@ Logs:    journalctl -u serviceplan -f
 Token:   /etc/serviceplan.env
 ```
 
-### Schritt 6 – IP-Adresse und Geräte-Token ermitteln
+### Schritt 6 – Ersten Benutzer (Administrator) anlegen
+
+```bash
+sudo /opt/serviceplan/scripts/benutzer.sh anlegen DEINNAME --admin
+```
+
+Das Skript fragt zweimal nach dem Passwort (mindestens 10 Zeichen). Weitere Benutzer legst du später bequem in der App an (⚙️ Einstellungen → Benutzer).
+
+### Schritt 7 – IP-Adresse ermitteln
 
 IP-Adresse des Servers:
 
@@ -196,21 +211,15 @@ IP-Adresse des Servers:
 hostname -I
 ```
 
-Geräte-Token anzeigen:
+Das **Geräte-Token** (Notfallzugang) zeigst du bei Bedarf so an:
 
 ```bash
 sudo cat /etc/serviceplan.env
 ```
 
-Die Ausgabe sieht etwa so aus:
+Das Token ist die lange Zeichenfolge **nach** `SERVICEPLAN_API_TOKEN=`.
 
-```text
-SERVICEPLAN_API_TOKEN=3f9a1c...e72b
-```
-
-Das Token ist die lange Zeichenfolge **nach** dem `=`. Du brauchst es gleich in der App.
-
-### Schritt 7 – App öffnen
+### Schritt 8 – App öffnen
 
 Im Browser des Handys oder PCs aufrufen, zum Beispiel:
 
@@ -218,7 +227,9 @@ Im Browser des Handys oder PCs aufrufen, zum Beispiel:
 http://192.168.1.100:5000
 ```
 
-Gib beim ersten Öffnen das **Geräte-Token** ein und tippe auf **Verbinden**. Fertig.
+Melde dich mit **Benutzername und Passwort** aus Schritt 6 an. Fertig.
+
+Ohne Benutzerkonto kannst du dich über **„Stattdessen mit Geräte-Token verbinden“** mit dem Notfall-Token anmelden und den ersten Benutzer dann in der App anlegen.
 
 ---
 
@@ -229,8 +240,9 @@ Gib beim ersten Öffnen das **Geräte-Token** ein und tippe auf **Verbinden**. F
    - *iPhone / Safari:* Teilen-Symbol → „Zum Home-Bildschirm“
 2. **Fahrzeug anlegen:** „Fahrzeug hinzufügen“ antippen, Daten und optional Titelbild sowie nächste HU (Monat/Jahr) eintragen.
 3. **Wartung eintragen:** Fahrzeug öffnen → „Wartung hinzufügen“. Unter **„Nächste Wartung“** km und/oder Datum eintragen, damit die Startseite rechtzeitig erinnert.
-4. **Weitere Geräte verbinden:** Auf jedem Gerät die Adresse öffnen und dasselbe Geräte-Token eingeben.
-5. **Vorwarnzeiten anpassen** (optional): ⚙️ Einstellungen → Fälligkeiten.
+4. **Weitere Personen hinzufügen:** ⚙️ Einstellungen → Benutzer → „Benutzer hinzufügen“ (nur Administratoren).
+5. **Weitere Geräte verbinden:** Auf jedem Gerät die Adresse öffnen und mit Benutzername und Passwort anmelden.
+6. **Vorwarnzeiten anpassen** (optional): ⚙️ Einstellungen → Fälligkeiten.
 
 > **Bitte keine Browserdaten löschen.** Dabei gehen das gespeicherte Geräte-Token und noch nicht übertragene Offline-Änderungen verloren. Updates kommen auch ohne Löschen an (siehe unten).
 
@@ -309,7 +321,7 @@ sudo tar czf ~/serviceplan-backup-$(date +%F).tar.gz -C /opt/serviceplan instanc
 
 ### Wiederherstellung auf einem neuen Server
 
-1. ServicePlan wie oben beschrieben installieren (Schritte 1–7).
+1. ServicePlan wie oben beschrieben installieren (Schritte 1–8).
 2. Die App öffnen und mit dem neuen Geräte-Token verbinden.
 3. ⚙️ **Einstellungen → Backup importieren**, ZIP-Datei auswählen und **Import starten**.
 
@@ -329,7 +341,8 @@ sudo tar czf ~/serviceplan-backup-$(date +%F).tar.gz -C /opt/serviceplan instanc
 **Häufige Probleme**
 
 - **Die App ist im Browser nicht erreichbar:** Läuft der Dienst (`systemctl status serviceplan`)? Stimmt die IP-Adresse? Blockiert eine Firewall Port `5000`?
-- **„Ungültiges oder fehlendes Token“:** Das Token erneut mit `sudo cat /etc/serviceplan.env` anzeigen und nur den Teil nach dem `=` eingeben.
+- **Passwort vergessen:** Ein Administrator setzt es in der App zurück (⚙️ Einstellungen → Benutzer → „Passwort“) oder auf dem Server mit `sudo /opt/serviceplan/scripts/benutzer.sh passwort NAME`.
+- **„Ungültiges oder fehlendes Token“** beim Notfallzugang: Das Token erneut mit `sudo cat /etc/serviceplan.env` anzeigen und nur den Teil nach dem `=` eingeben.
 - **Fehlermeldung beim Synchronisieren:** ⚙️ Einstellungen → „Jetzt synchronisieren“. Bleibt der Fehler, die Logs prüfen.
 - **`rsync: command not found` beim Update:** `sudo apt install -y rsync` ausführen und das Update wiederholen.
 
@@ -344,6 +357,24 @@ sudo tar czf ~/serviceplan-backup-$(date +%F).tar.gz -C /opt/serviceplan instanc
 └── venv/                    Python-Umgebung
 /etc/serviceplan.env         Geräte-Token (geheim halten!)
 ```
+
+### Benutzer auf dem Server verwalten
+
+```bash
+sudo /opt/serviceplan/scripts/benutzer.sh anlegen NAME [--admin]   # Benutzer anlegen
+sudo /opt/serviceplan/scripts/benutzer.sh passwort NAME            # Passwort neu setzen, meldet alle Geräte ab
+sudo /opt/serviceplan/scripts/benutzer.sh liste                    # Benutzer anzeigen
+```
+
+### Notfall-Token abschalten
+
+Sind alle Geräte mit Benutzer und Passwort angemeldet, kannst du den Notfallzugang sperren. Trage dazu in `/etc/serviceplan.env` ein:
+
+```bash
+SERVICEPLAN_ALLOW_MASTER_TOKEN=0
+```
+
+Danach `sudo systemctl restart serviceplan`. Das Token muss trotzdem in der Datei bleiben. Zum Wiedereinschalten die Zeile entfernen.
 
 ### Geräte-Token ändern
 
@@ -372,9 +403,11 @@ Für den Zugriff von unterwegs gibt es zwei sichere Wege:
 
 | Schutz | Wirkung |
 |---|---|
-| Geräte-Token für alle Daten | Ohne gültiges Token gibt es keinen Zugriff auf Fahrzeuge, Wartungen, Anhänge oder Backups |
+| Anmeldung für alle Daten | Ohne Anmeldung (Benutzer + Passwort oder Notfall-Token) gibt es keinen Zugriff auf Fahrzeuge, Wartungen, Anhänge oder Backups |
+| Sichere Passwörter | Gespeichert nur als scrypt-Hash, mindestens 10 Zeichen; Geräte-Schlüssel nur als SHA-256-Hash |
+| Geräte einzeln abmelden | Ein verlorenes Handy wird mit einem Klick gesperrt, alle anderen Geräte bleiben angemeldet |
 | Zeitkonstanter Token-Vergleich | Die Antwortzeit verrät nichts über das Token |
-| Sperre bei Fehlversuchen | Nach 10 ungültigen Versuchen in 10 Minuten wird die IP-Adresse für 15 Minuten gesperrt (je Gunicorn-Prozess) |
+| Sperre bei Fehlversuchen | Nach 10 ungültigen Anmelde- oder Token-Versuchen in 10 Minuten wird die IP-Adresse für 15 Minuten gesperrt (je Gunicorn-Prozess) |
 | Sicherheits-Header | Content-Security-Policy, `nosniff`, Schutz vor Einbetten in fremde Seiten (Clickjacking), `no-referrer`, HSTS bei HTTPS |
 | Sichere Anhänge | HTML, SVG, Skripte usw. werden nur als Download ausgeliefert und nie in der App ausgeführt |
 | Schutz beim Backup-Import | ZIP-Dateien, die entpackt über 2 GB groß wären („ZIP-Bomben“), werden abgelehnt |
@@ -416,7 +449,8 @@ sudo systemctl restart serviceplan
 
 - **Automatische Sicherheitsupdates** für das System: `sudo apt install -y unattended-upgrades`
 - **Regelmäßige Backups** über ⚙️ Einstellungen → „Backup herunterladen“, gespeichert auf einem anderen Gerät
-- **Gerät verloren?** Sofort das Token ändern (siehe [Geräte-Token ändern](#geräte-token-ändern)) und auf allen anderen Geräten neu eingeben
+- **Gerät verloren?** Unter ⚙️ Einstellungen → Angemeldete Geräte das Gerät abmelden und zur Sicherheit das Passwort ändern
+- **Notfall-Token abschalten**, sobald alle Geräte per Benutzer angemeldet sind (siehe [Notfall-Token abschalten](#notfall-token-abschalten))
 - **Langes Token verwenden:** Das von `setup.sh` erzeugte Token (64 Zeichen) ist ideal. Bei kürzeren Token warnt die App im Log.
 
 Nicht in das GitHub-Repository gehören:
@@ -441,7 +475,7 @@ Die `.gitignore` des Projekts schließt diese Dateien bereits aus.
 | Webserver | Gunicorn als systemd-Dienst (`gunicorn.conf.py`), Port 5000 |
 | Frontend | JavaScript, Single-Page-App, PWA mit Service Worker |
 | Offline-Speicher | IndexedDB mit Warteschlange für Änderungen |
-| Authentifizierung | Bearer-Token (`SERVICEPLAN_API_TOKEN`) |
+| Authentifizierung | Benutzer + Passwort (scrypt) → Geräte-Schlüssel als Bearer-Token; Notfall-Token `SERVICEPLAN_API_TOKEN` |
 
 ### Entwicklung
 

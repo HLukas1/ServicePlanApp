@@ -83,6 +83,9 @@ if systemctl is-active --quiet serviceplan.service; then
   echo "Logs:    journalctl -u serviceplan -f"
   echo "Token:   $ENV_FILE"
   echo
+  echo "Ersten Benutzer (Administrator) anlegen:"
+  echo "  sudo $APP_DIR/scripts/benutzer.sh anlegen DEINNAME --admin"
+  echo
 else
   echo "ServicePlan konnte nicht gestartet werden."
   systemctl status serviceplan.service --no-pager || true
