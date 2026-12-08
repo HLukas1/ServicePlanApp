@@ -7,14 +7,15 @@
 // - app.js und style.css werden mit einer Versionskennung (?v=...) geladen.
 //   Neue Version = neue URL, alte Kopien werden automatisch aufgeräumt.
 
-const CACHE_NAME = "serviceplan-shell-v16";
+const CACHE_NAME = "serviceplan-shell-v17";
 const NAVIGATION_TIMEOUT_MS = 4000;
 
 const SHELL_FILES = [
   "/",
   "/static/manifest.json",
   "/static/icons/icon-192.png",
-  "/static/icons/icon-512.png"
+  "/static/icons/icon-512.png",
+  "/static/icons/apple-touch-icon.png"
 ];
 
 self.addEventListener("install", (event) => {
