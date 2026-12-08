@@ -1,5 +1,17 @@
 # Changelog
 
+## 7.5.0 – Neues Design
+
+- Komplett überarbeitete Oberfläche: ruhige neutrale Flächen, gruppierte Listen wie in nativen Apps, eine Akzentfarbe, automatischer Dunkelmodus.
+- Einheitliche Strich-Icons statt Emojis.
+- Startseite: „Anstehend“ mit Restlaufzeit auf einen Blick, Fahrzeuge als kompakte Liste mit Status.
+- Fahrzeugseite: Kennzeichen als Schild, Kilometerstand und nächste HU oben, Wartungen mit Kosten, Fahrzeugdaten als Liste, Löschen ganz unten.
+- Formulare: feste Speichern-Leiste unten, Arbeiten als Auswahl-Chips, passende Tastaturen (Zahlen, Großbuchstaben), 16-px-Eingabefelder gegen das Hineinzoomen auf dem iPhone. Neue Wartungen starten mit dem heutigen Datum.
+- Kosten: Diagramm passt auf jeden Bildschirm (vorher abgeschnitten), Aufteilung nach Wartung, Versicherung, Steuer und Kaufpreis, Monatsliste je Jahr.
+- Zahlen im deutschen Format (381.200 km, 489,50 €).
+- Kurze Bestätigungen statt Pop-up-Fenstern; Dateien bekommen beim Hochladen automatisch den Dateinamen als Titel (keine Abfrage mehr).
+- Einstellungen neu gegliedert: Synchronisierung, Konto, Geräte, Benutzer, Vorwarnung, PDF-Bericht, Datensicherung, Abmelden.
+
 ## 7.4.0 – Ersteinrichtung
 
 - Neue Ersteinrichtung: Bei einer frischen Installation ohne Benutzer zeigt die App automatisch eine Seite zum Anlegen des ersten Administrators.
