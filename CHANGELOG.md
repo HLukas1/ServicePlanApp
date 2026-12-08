@@ -1,5 +1,12 @@
 # Changelog
 
+## 7.5.1 – Neues App-Icon
+
+- Neues Icon: Ring der HU-Plakette mit Schraubenschlüssel, in den Farben der App.
+- Randlos gezeichnet, dadurch keine dunklen Ecken mehr auf dem iPhone-Homescreen; eigenes Apple-Touch-Icon (180 px).
+- Vorlage als Vektorgrafik unter `static/icons/icon.svg`.
+- Hinweis: Auf dem iPhone erscheint das neue Icon erst, wenn die App einmal vom Homescreen entfernt und neu hinzugefügt wird.
+
 ## 7.5.0 – Neues Design
 
 - Komplett überarbeitete Oberfläche: ruhige neutrale Flächen, gruppierte Listen wie in nativen Apps, eine Akzentfarbe, automatischer Dunkelmodus.
