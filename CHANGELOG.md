@@ -1,5 +1,39 @@
 # Changelog
 
+## 7.3.1 – Sicherheitsprüfung
+
+- Backup-Import nur noch für Administratoren (Karte für andere Benutzer ausgeblendet).
+- Geräte-Anmeldungen laufen nach 180 Tagen ohne Nutzung ab (`SERVICEPLAN_SESSION_IDLE_DAYS`, `0` = nie).
+- Fehlgeschlagene Anmeldungen werden mit IP-Adresse protokolliert (geeignet für fail2ban).
+- Überlange Passwörter bei der Anmeldung werden nicht mehr gehasht (Schutz vor Rechenlast).
+- Dateiendungen von Uploads werden auf Buchstaben und Ziffern beschränkt.
+- Mindestversion pypdf 6.0 (bekannte Lücken in älteren Versionen).
+- README: Tabelle mit allen Einstellungen in `/etc/serviceplan.env`.
+
+## 7.3.0 – Benutzer und Anmeldung
+
+- Anmeldung mit Benutzername und Passwort; jedes Gerät erhält einen eigenen Geräte-Schlüssel (auf dem Server nur als SHA-256-Hash gespeichert).
+- Alle Benutzer sehen dieselben Fahrzeuge.
+- Einstellungen: Konto (Passwort ändern), Angemeldete Geräte (einzeln abmelden), Benutzerverwaltung für Administratoren (anlegen, Passwort zurücksetzen, Admin-Rechte, deaktivieren, löschen).
+- Passwörter als scrypt-Hash, mindestens 10 Zeichen; Sperre bei Fehlversuchen gilt auch für Anmeldungen.
+- Das bisherige Geräte-Token bleibt als Notfallzugang (Administrator) erhalten und lässt sich mit `SERVICEPLAN_ALLOW_MASTER_TOKEN=0` abschalten.
+- Neues Skript `scripts/benutzer.sh` (anlegen, passwort, liste).
+- „Gerät trennen“ heißt jetzt „Abmelden“, meldet das Gerät auch auf dem Server ab und warnt vor nicht übertragenen Änderungen.
+- Fehler aus 7.2.0 behoben: Löschen (leere Antworten) wurde fälschlich als abgelaufene Proxy-Anmeldung gewertet und blockierte den Sync.
+
+## 7.2.0 – Sicherheit
+
+- Zeitkonstanter Token-Vergleich und Sperre nach 10 Fehlversuchen in 10 Minuten (15 Minuten je IP).
+- Sicherheits-Header: Content-Security-Policy, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Cross-Origin-Policies, Permissions-Policy, HSTS bei HTTPS; API-Antworten mit `Cache-Control: no-store`.
+- Anhänge: Nur sichere Dateitypen (Bilder, PDF, Text) werden angezeigt, alle anderen (z.B. HTML, SVG) nur heruntergeladen.
+- Backup-Import lehnt ZIP-Bomben ab (entpackt max. 2 GB).
+- Betrieb hinter Reverse-Proxy: `SERVICEPLAN_TRUST_PROXY=1` wertet `X-Forwarded-*` aus.
+- Neue `gunicorn.conf.py`; Adresse über `SERVICEPLAN_BIND` einstellbar (z.B. `127.0.0.1:5000` hinter nginx).
+- systemd-Dienst mit `NoNewPrivileges` und `UMask=0027`; `update.sh` aktualisiert den Dienst automatisch (alte Datei wird gesichert).
+- Authelia-tauglich: Eine abgelaufene Proxy-Anmeldung löscht nicht mehr das Geräte-Token; Login-Seiten landen nicht im Offline-Cache.
+- Beispielkonfiguration für nginx + Authelia unter `docs/nginx-authelia-beispiel.conf`.
+- Warnung im Log bei zu kurzem Token.
+
 ## 7.1.0
 
 - Neue Übersicht „Was ist fällig?“ auf der Startseite: überfällige und bald fällige Termine aller Fahrzeuge, farbig markiert.
