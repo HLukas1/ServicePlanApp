@@ -84,6 +84,7 @@ Die Werte werden auf dem Server gespeichert und gelten auf allen Geräten. Mit *
 ### Benutzer und Anmeldung
 - Jede Person meldet sich mit **eigenem Benutzernamen und Passwort** an. Alle Benutzer sehen **dieselben Fahrzeuge**.
 - Pro Gerät ist die Anmeldung nur **einmal** nötig. Danach arbeitet die App auch offline weiter.
+- Bei einer frischen Installation führt eine **Ersteinrichtung** durch das Anlegen des ersten Administrators.
 - Unter **Einstellungen → Angemeldete Geräte** siehst du alle Geräte und kannst jedes einzeln **abmelden**, z. B. wenn ein Handy verloren geht.
 - Geräte, die **180 Tage** nicht benutzt wurden, werden automatisch abgemeldet (einstellbar, siehe [Weitere Einstellungen](#weitere-einstellungen)).
 - **Administratoren** legen Benutzer an, setzen Passwörter zurück, vergeben Admin-Rechte und deaktivieren oder löschen Benutzer.
@@ -196,15 +197,7 @@ Logs:    journalctl -u serviceplan -f
 Token:   /etc/serviceplan.env
 ```
 
-### Schritt 6 – Ersten Benutzer (Administrator) anlegen
-
-```bash
-sudo /opt/serviceplan/scripts/benutzer.sh anlegen DEINNAME --admin
-```
-
-Das Skript fragt zweimal nach dem Passwort (mindestens 10 Zeichen). Weitere Benutzer legst du später bequem in der App an (⚙️ Einstellungen → Benutzer).
-
-### Schritt 7 – IP-Adresse ermitteln
+### Schritt 6 – IP-Adresse und Einrichtungs-Code anzeigen
 
 IP-Adresse des Servers:
 
@@ -212,15 +205,13 @@ IP-Adresse des Servers:
 hostname -I
 ```
 
-Das **Geräte-Token** (Notfallzugang) zeigst du bei Bedarf so an:
+Einrichtungs-Code (das ist das **Geräte-Token**, die lange Zeichenfolge **nach** `SERVICEPLAN_API_TOKEN=`):
 
 ```bash
-sudo cat /etc/serviceplan.env
+sudo grep SERVICEPLAN_API_TOKEN /etc/serviceplan.env
 ```
 
-Das Token ist die lange Zeichenfolge **nach** `SERVICEPLAN_API_TOKEN=`.
-
-### Schritt 8 – App öffnen
+### Schritt 7 – App öffnen und ersten Administrator anlegen
 
 Im Browser des Handys oder PCs aufrufen, zum Beispiel:
 
@@ -228,9 +219,20 @@ Im Browser des Handys oder PCs aufrufen, zum Beispiel:
 http://192.168.1.100:5000
 ```
 
-Melde dich mit **Benutzername und Passwort** aus Schritt 6 an. Fertig.
+Bei einer frischen Installation erscheint automatisch die **Ersteinrichtung**:
 
-Ohne Benutzerkonto kannst du dich über **„Stattdessen mit Geräte-Token verbinden“** mit dem Notfall-Token anmelden und den ersten Benutzer dann in der App anlegen.
+1. **Einrichtungs-Code** aus Schritt 6 eingeben
+2. **Benutzername** und **Passwort** (mindestens 10 Zeichen) wählen
+3. **Administrator anlegen** antippen, fertig. Das Gerät ist sofort angemeldet.
+
+Die Ersteinrichtung erscheint nur, solange es noch **keinen** Benutzer gibt. Danach zeigt die App die normale Anmeldung. Der Einrichtungs-Code verhindert, dass jemand Fremdes einer frisch installierten, aus dem Internet erreichbaren App zuvorkommt.
+
+> Alternativ auf dem Server: `sudo /opt/serviceplan/scripts/benutzer.sh anlegen DEINNAME --admin`
+
+### Schritt 8 – Weitere Geräte und Benutzer
+
+- **Weitere Geräte:** App öffnen und mit Benutzername und Passwort anmelden.
+- **Weitere Personen:** ⚙️ Einstellungen → Benutzer → neuen Benutzer anlegen.
 
 ---
 
@@ -323,7 +325,7 @@ sudo tar czf ~/serviceplan-backup-$(date +%F).tar.gz -C /opt/serviceplan instanc
 ### Wiederherstellung auf einem neuen Server
 
 1. ServicePlan wie oben beschrieben installieren (Schritte 1–8).
-2. Den ersten Benutzer anlegen (Schritt 6), die App öffnen und anmelden.
+2. Die App öffnen und in der Ersteinrichtung den ersten Administrator anlegen (Schritt 7).
 3. ⚙️ **Einstellungen → Backup importieren**, ZIP-Datei auswählen und **Import starten**. Der Import ist nur für **Administratoren** sichtbar, weil er alle Daten überschreiben kann.
 
 ---

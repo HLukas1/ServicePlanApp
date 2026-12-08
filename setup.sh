@@ -83,8 +83,10 @@ if systemctl is-active --quiet serviceplan.service; then
   echo "Logs:    journalctl -u serviceplan -f"
   echo "Token:   $ENV_FILE"
   echo
-  echo "Ersten Benutzer (Administrator) anlegen:"
-  echo "  sudo $APP_DIR/scripts/benutzer.sh anlegen DEINNAME --admin"
+  echo "Ersten Administrator anlegen: App im Browser öffnen, die Ersteinrichtung"
+  echo "erscheint automatisch. Einrichtungs-Code anzeigen mit:"
+  echo "  sudo grep SERVICEPLAN_API_TOKEN $ENV_FILE"
+  echo "(alternativ: sudo $APP_DIR/scripts/benutzer.sh anlegen DEINNAME --admin)"
   echo
 else
   echo "ServicePlan konnte nicht gestartet werden."

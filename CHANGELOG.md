@@ -1,5 +1,12 @@
 # Changelog
 
+## 7.4.0 – Ersteinrichtung
+
+- Neue Ersteinrichtung: Bei einer frischen Installation ohne Benutzer zeigt die App automatisch eine Seite zum Anlegen des ersten Administrators.
+- Geschützt durch den Einrichtungs-Code (`SERVICEPLAN_API_TOKEN` aus `/etc/serviceplan.env`); falsche Codes zählen zur Sperre bei Fehlversuchen und werden protokolliert.
+- Nur möglich, solange noch kein Benutzer existiert.
+- README und `setup.sh` beschreiben den neuen Ablauf.
+
 ## 7.3.1 – Sicherheitsprüfung
 
 - Backup-Import nur noch für Administratoren (Karte für andere Benutzer ausgeblendet).
