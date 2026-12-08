@@ -78,6 +78,16 @@ if not API_TOKEN:
 # Das Geräte-Token aus /etc/serviceplan.env ist der Notfall-/Admin-Zugang.
 # Sobald alle Geräte per Benutzer + Passwort angemeldet sind, kann es mit
 # SERVICEPLAN_ALLOW_MASTER_TOKEN=0 für die App gesperrt werden.
+def _int_env(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# Nach so vielen Tagen ohne Nutzung muss sich ein Gerät neu anmelden (0 = nie).
+SESSION_IDLE_DAYS = max(0, _int_env("SERVICEPLAN_SESSION_IDLE_DAYS", 180))
+
 ALLOW_MASTER_TOKEN = os.environ.get("SERVICEPLAN_ALLOW_MASTER_TOKEN", "1").strip().lower() not in ("0", "false", "no", "off")
 
 if len(API_TOKEN) < 32:
@@ -523,12 +533,23 @@ def require_token(view):
             _register_auth_failure(client)
             abort(401)
 
+        now = datetime.now(timezone.utc)
+        last = device.last_used_at or device.created_at
+        if last is not None and last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+
+        # Geräte, die sehr lange nicht benutzt wurden, verlieren ihre Anmeldung.
+        if SESSION_IDLE_DAYS > 0 and last is not None and (now - last).days >= SESSION_IDLE_DAYS:
+            app.logger.info("Geräte-Anmeldung %s von %s abgelaufen", device.id, device.user.username)
+            db.session.delete(device)
+            db.session.commit()
+            abort(401)
+
         g.user = device.user
         g.device_session = device
         g.is_admin = bool(device.user.is_admin)
 
         # „Zuletzt verwendet“ nur alle paar Minuten schreiben.
-        now = datetime.now(timezone.utc)
         last = device.last_used_at
         if last is not None and last.tzinfo is None:
             last = last.replace(tzinfo=timezone.utc)
@@ -704,12 +725,15 @@ def api_login():
     data = request.get_json(force=True, silent=True) or {}
     username = _normalize_username(data.get("username"))
     password = data.get("password") if isinstance(data.get("password"), str) else ""
+    if len(password) > 200:
+        password = ""  # überlange Eingaben nicht hashen (Rechenzeit-Schutz)
 
     user = User.query.filter_by(username=username).first() if username else None
     password_ok = check_password_hash(user.password_hash if user else _DUMMY_PASSWORD_HASH, password)
 
     if not user or not password_ok or not user.active:
         _register_auth_failure(client)
+        app.logger.warning("Fehlgeschlagene Anmeldung für %r von %s", username[:50], client)
         # Bewusst 400 statt 401: Ein fehlgeschlagener Login soll nicht wie ein
         # abgelaufenes Geräte-Token behandelt werden.
         return jsonify({"error": "Benutzername oder Passwort ist falsch."}), 400
@@ -1202,7 +1226,10 @@ def api_create_attachment():
             return jsonify({"error": "Notiz gehört nicht zu diesem Fahrzeug."}), 400
 
     import uuid
-    stored_filename = f"{uuid.uuid4().hex}{os.path.splitext(file.filename)[1].lower()[:10]}"
+    extension = os.path.splitext(file.filename or "")[1].lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,10}", extension):
+        extension = ""
+    stored_filename = f"{uuid.uuid4().hex}{extension}"
     path = os.path.join(UPLOAD_DIR, stored_filename)
     file.save(path)
     size = os.path.getsize(path)
@@ -1569,6 +1596,7 @@ MAX_IMPORT_JSON_BYTES = 100 * 1024 * 1024             # 100 MB
 
 @app.route("/api/backup/import", methods=["POST"])
 @require_token
+@require_admin
 def api_import():
     """Importiert das von /api/backup/export erzeugte ZIP.
 

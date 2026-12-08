@@ -85,6 +85,7 @@ Die Werte werden auf dem Server gespeichert und gelten auf allen Geräten. Mit *
 - Jede Person meldet sich mit **eigenem Benutzernamen und Passwort** an. Alle Benutzer sehen **dieselben Fahrzeuge**.
 - Pro Gerät ist die Anmeldung nur **einmal** nötig. Danach arbeitet die App auch offline weiter.
 - Unter **Einstellungen → Angemeldete Geräte** siehst du alle Geräte und kannst jedes einzeln **abmelden**, z. B. wenn ein Handy verloren geht.
+- Geräte, die **180 Tage** nicht benutzt wurden, werden automatisch abgemeldet (einstellbar, siehe [Weitere Einstellungen](#weitere-einstellungen)).
 - **Administratoren** legen Benutzer an, setzen Passwörter zurück, vergeben Admin-Rechte und deaktivieren oder löschen Benutzer.
 - Passwörter werden nur als sicherer Hash (scrypt) gespeichert. Nach einer Passwortänderung werden alle anderen Geräte des Benutzers abgemeldet.
 - Das **Geräte-Token** aus `/etc/serviceplan.env` bleibt als **Notfallzugang** mit Administratorrechten erhalten und lässt sich bei Bedarf abschalten.
@@ -323,7 +324,7 @@ sudo tar czf ~/serviceplan-backup-$(date +%F).tar.gz -C /opt/serviceplan instanc
 
 1. ServicePlan wie oben beschrieben installieren (Schritte 1–8).
 2. Den ersten Benutzer anlegen (Schritt 6), die App öffnen und anmelden.
-3. ⚙️ **Einstellungen → Backup importieren**, ZIP-Datei auswählen und **Import starten**.
+3. ⚙️ **Einstellungen → Backup importieren**, ZIP-Datei auswählen und **Import starten**. Der Import ist nur für **Administratoren** sichtbar, weil er alle Daten überschreiben kann.
 
 ---
 
@@ -406,10 +407,13 @@ Für den Zugriff von unterwegs gibt es zwei sichere Wege:
 | Anmeldung für alle Daten | Ohne Anmeldung (Benutzer + Passwort oder Notfall-Token) gibt es keinen Zugriff auf Fahrzeuge, Wartungen, Anhänge oder Backups |
 | Sichere Passwörter | Gespeichert nur als scrypt-Hash, mindestens 10 Zeichen; Geräte-Schlüssel nur als SHA-256-Hash |
 | Geräte einzeln abmelden | Ein verlorenes Handy wird mit einem Klick gesperrt, alle anderen Geräte bleiben angemeldet |
+| Automatisches Abmelden | Geräte, die 180 Tage nicht benutzt wurden, verlieren ihre Anmeldung |
+| Rechte | Benutzerverwaltung und Backup-Import nur für Administratoren |
+| Protokoll | Fehlgeschlagene Anmeldungen werden mit IP-Adresse im Log vermerkt (`journalctl -u serviceplan`), z. B. für fail2ban |
 | Zeitkonstanter Token-Vergleich | Die Antwortzeit verrät nichts über das Token |
 | Sperre bei Fehlversuchen | Nach 10 ungültigen Anmelde- oder Token-Versuchen in 10 Minuten wird die IP-Adresse für 15 Minuten gesperrt (je Gunicorn-Prozess) |
 | Sicherheits-Header | Content-Security-Policy, `nosniff`, Schutz vor Einbetten in fremde Seiten (Clickjacking), `no-referrer`, HSTS bei HTTPS |
-| Sichere Anhänge | HTML, SVG, Skripte usw. werden nur als Download ausgeliefert und nie in der App ausgeführt |
+| Sichere Anhänge | HTML, SVG, Skripte usw. werden nur als Download ausgeliefert und nie in der App ausgeführt; Dateinamen auf dem Server sind zufällig |
 | Schutz beim Backup-Import | ZIP-Dateien, die entpackt über 2 GB groß wären („ZIP-Bomben“), werden abgelehnt |
 | Kein Caching persönlicher Daten | API-Antworten werden mit `Cache-Control: no-store` ausgeliefert |
 | Eigener Systembenutzer | Die App läuft als Benutzer `serviceplan`, nie als `root`, und ohne zusätzliche Rechte (`NoNewPrivileges`) |
@@ -452,6 +456,19 @@ sudo systemctl restart serviceplan
 - **Gerät verloren?** Unter ⚙️ Einstellungen → Angemeldete Geräte das Gerät abmelden und zur Sicherheit das Passwort ändern
 - **Notfall-Token abschalten**, sobald alle Geräte per Benutzer angemeldet sind (siehe [Notfall-Token abschalten](#notfall-token-abschalten))
 - **Langes Token verwenden:** Das von `setup.sh` erzeugte Token (64 Zeichen) ist ideal. Bei kürzeren Token warnt die App im Log.
+
+### Weitere Einstellungen
+
+Diese Werte kommen bei Bedarf in `/etc/serviceplan.env`. Danach `sudo systemctl restart serviceplan`.
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `SERVICEPLAN_API_TOKEN` | von `setup.sh` erzeugt | Notfall-Token (Administrator) |
+| `SERVICEPLAN_ALLOW_MASTER_TOKEN` | `1` | `0` schaltet das Notfall-Token ab |
+| `SERVICEPLAN_SESSION_IDLE_DAYS` | `180` | Nach so vielen Tagen ohne Nutzung wird ein Gerät abgemeldet (`0` = nie) |
+| `SERVICEPLAN_TRUST_PROXY` | `0` | `1` hinter nginx / Reverse-Proxy |
+| `SERVICEPLAN_BIND` | `0.0.0.0:5000` | Adresse und Port, z. B. `127.0.0.1:5000` |
+| `SERVICEPLAN_WORKERS` | `2` | Anzahl Gunicorn-Prozesse |
 
 Nicht in das GitHub-Repository gehören:
 

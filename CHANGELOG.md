@@ -1,5 +1,15 @@
 # Changelog
 
+## 7.3.1 – Sicherheitsprüfung
+
+- Backup-Import nur noch für Administratoren (Karte für andere Benutzer ausgeblendet).
+- Geräte-Anmeldungen laufen nach 180 Tagen ohne Nutzung ab (`SERVICEPLAN_SESSION_IDLE_DAYS`, `0` = nie).
+- Fehlgeschlagene Anmeldungen werden mit IP-Adresse protokolliert (geeignet für fail2ban).
+- Überlange Passwörter bei der Anmeldung werden nicht mehr gehasht (Schutz vor Rechenlast).
+- Dateiendungen von Uploads werden auf Buchstaben und Ziffern beschränkt.
+- Mindestversion pypdf 6.0 (bekannte Lücken in älteren Versionen).
+- README: Tabelle mit allen Einstellungen in `/etc/serviceplan.env`.
+
 ## 7.3.0 – Benutzer und Anmeldung
 
 - Anmeldung mit Benutzername und Passwort; jedes Gerät erhält einen eigenen Geräte-Schlüssel (auf dem Server nur als SHA-256-Hash gespeichert).

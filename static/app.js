@@ -1715,6 +1715,7 @@ async function loadAccountSection() {
     const info = document.getElementById("account-info");
     if (info) info.innerHTML = accountInfoHtml(account);
     document.getElementById("users-card")?.toggleAttribute("hidden", !account.is_admin);
+    document.getElementById("import-card")?.toggleAttribute("hidden", !account.is_admin);
 
     const devices = await apiFetch("/api/auth/devices");
     devicesBox.innerHTML = devices.length ? devices.map(d => `
@@ -1921,7 +1922,7 @@ async function renderSettingsView() {
           <button type="button" class="btn btn-secondary" id="export-btn">Backup herunterladen</button>
         </div>
 
-        <div class="card">
+        <div class="card" id="import-card" ${getAccount() && !getAccount().is_admin ? "hidden" : ""}>
           <h3 class="card-title">Backup importieren</h3>
           <p class="card-text">Importiert eine vollständige ServicePlan-ZIP-Sicherung inklusive Bildern und Dokumenten. Alte JSON-Backups werden weiterhin unterstützt.</p>
           <div class="field">
