@@ -91,6 +91,11 @@ Die Werte werden auf dem Server gespeichert und gelten auf allen Geräten. Mit *
 - Passwörter werden nur als sicherer Hash (scrypt) gespeichert. Nach einer Passwortänderung werden alle anderen Geräte des Benutzers abgemeldet.
 - Das **Geräte-Token** aus `/etc/serviceplan.env` bleibt als **Notfallzugang** mit Administratorrechten erhalten und lässt sich bei Bedarf abschalten.
 
+### Modernes Design
+- Dunkles Design mit Farbverläufen und flüssigen Animationen, optimiert für Handy und Desktop.
+- Startseite mit Kennzahlen auf einen Blick, Wartungshistorie als Zeitleiste.
+- Unter ⚙️ **Einstellungen → Darstellung** wählbar: **Dunkel** (Standard), **Hell** oder **System**.
+
 ### Mehrere Geräte und Offline-Nutzung
 - Änderungen werden automatisch mit dem Server abgeglichen und erscheinen auf allen Geräten.
 - Ohne Verbindung (z. B. in der Werkstatt-Tiefgarage) speichert die App Änderungen auf dem Gerät und überträgt sie, sobald wieder Verbindung besteht.

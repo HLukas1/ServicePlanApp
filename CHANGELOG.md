@@ -1,5 +1,17 @@
 # Changelog
 
+## 7.5.0 – Neues Design
+
+- Komplett überarbeitete Oberfläche für Handy und Desktop: dunkles Design mit Farbverläufen, weichen Hintergrund-Lichtern und Glas-Effekten.
+- Animationen: Seitenübergänge, gestaffelt einblendende Karten, hochzählende Kennzahlen, wachsende Kosten-Balken, Klick-Wellen auf Buttons, pulsierende Markierung bei überfälligen Terminen.
+- Startseite mit Begrüßung und Kennzahlen (Fahrzeuge, überfällig, bald fällig, alles OK); Fahrzeugkarten mit farbiger Statusleiste.
+- Fahrzeugseite: Kopfbereich mit Kennzeichen, Kilometerstand und Baujahr; Wartungshistorie als Zeitleiste.
+- Handy: schwebender „+“-Button zum Anlegen von Fahrzeugen.
+- Neue Einstellung „Darstellung“: Dunkel (Standard), Hell oder System.
+- Kilometer und Kosten einheitlich formatiert (z. B. 128.500 km, 389,90 €).
+- Die Meldung nach „Jetzt synchronisieren“ bleibt sichtbar.
+- Animationen werden abgeschaltet, wenn das Gerät „Bewegung reduzieren“ verlangt.
+
 ## 7.4.0 – Ersteinrichtung
 
 - Neue Ersteinrichtung: Bei einer frischen Installation ohne Benutzer zeigt die App automatisch eine Seite zum Anlegen des ersten Administrators.

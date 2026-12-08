@@ -838,10 +838,12 @@ async function renderCurrentRoute() {
     if (await needsFirstSetup()) {
       root.innerHTML = renderSetupScreen();
       bindSetupScreen();
+      animateView(root);
       return;
     }
     root.innerHTML = renderTokenScreen();
     bindTokenScreen();
+    animateView(root);
     return;
   }
 
@@ -868,11 +870,130 @@ async function renderCurrentRoute() {
   root.innerHTML = html;
   bindCurrentView(route);
   hydrateAttachmentImages();
+  animateView(root);
   await refreshPendingBadge();
   updateOfflineBanner();
 }
 
 window.addEventListener("hashchange", renderCurrentRoute);
+
+// ---------- Oberfläche: Thema & Animationen ----------
+
+const THEMES = ["dark", "light", "system"];
+
+function getTheme() {
+  try {
+    const t = localStorage.getItem("theme");
+    return THEMES.includes(t) ? t : "dark";
+  } catch (_) {
+    return "dark";
+  }
+}
+
+function applyTheme(theme = getTheme()) {
+  document.documentElement.dataset.theme = theme;
+  const isLight = theme === "light" || (theme === "system" && window.matchMedia("(prefers-color-scheme: light)").matches);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", isLight ? "#f6f7fb" : "#090c15");
+}
+
+function setTheme(theme) {
+  try { localStorage.setItem("theme", theme); } catch (_) {}
+  applyTheme(theme);
+}
+
+applyTheme();
+window.matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", () => applyTheme());
+
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let lastAnimatedRoute = null;
+
+// Spielt die Einblend-Animationen nur beim echten Seitenwechsel ab –
+// nicht, wenn dieselbe Seite nach einem Sync neu gezeichnet wird.
+function animateView(root) {
+  const routeKey = location.hash || "#/";
+  const isNewRoute = routeKey !== lastAnimatedRoute || !getToken();
+  lastAnimatedRoute = getToken() ? routeKey : null;
+
+  updateTopbarShadow();
+  if (!isNewRoute) {
+    root.querySelectorAll("[data-count]").forEach(el => { el.textContent = el.dataset.count; });
+    return;
+  }
+
+  window.scrollTo({ top: 0, behavior: "instant" });
+  root.classList.remove("view-enter");
+  void root.offsetWidth; // Animation neu starten
+  root.classList.add("view-enter");
+
+  const main = root.querySelector("main");
+  if (main) [...main.children].forEach((el, i) => el.style.setProperty("--i", Math.min(i, 12)));
+  root.querySelectorAll(".vehicle-grid > *, .due-list > *, .stats-grid > *, .stack > *, .account-list > *").forEach(el => {
+    el.classList.add("anim-item");
+    const siblings = [...el.parentElement.children];
+    el.style.setProperty("--i", Math.min(siblings.indexOf(el) + 2, 14));
+  });
+  root.querySelectorAll(".cost-chart").forEach(chart => {
+    [...chart.querySelectorAll(".cost-bar")].forEach((bar, i) => bar.style.setProperty("--i", i));
+  });
+
+  if (!prefersReducedMotion()) {
+    const bar = document.createElement("div");
+    bar.className = "route-progress";
+    document.body.appendChild(bar);
+    setTimeout(() => bar.remove(), 700);
+  }
+
+  countUp(root);
+}
+
+// Zahlen hochzählen lassen (Kennzahlen auf der Startseite)
+function countUp(root) {
+  root.querySelectorAll("[data-count]").forEach(el => {
+    const target = Number(el.dataset.count) || 0;
+    if (prefersReducedMotion() || target === 0) { el.textContent = target; return; }
+    const duration = 900;
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = Math.round(target * eased);
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+function updateTopbarShadow() {
+  const bar = document.querySelector(".topbar");
+  if (bar) bar.classList.toggle("scrolled", window.scrollY > 4);
+}
+
+window.addEventListener("scroll", updateTopbarShadow, { passive: true });
+
+// Klick-Welle auf Buttons
+document.addEventListener("pointerdown", (e) => {
+  const btn = e.target.closest(".btn, .fab");
+  if (!btn || btn.disabled || prefersReducedMotion()) return;
+  const rect = btn.getBoundingClientRect();
+  const size = Math.max(rect.width, rect.height);
+  const ripple = document.createElement("span");
+  ripple.className = "ripple";
+  ripple.style.width = ripple.style.height = `${size}px`;
+  ripple.style.left = `${e.clientX - rect.left - size / 2}px`;
+  ripple.style.top = `${e.clientY - rect.top - size / 2}px`;
+  btn.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 650);
+});
+
+// Lichtschein auf Fahrzeugkarten folgt der Maus
+document.addEventListener("pointermove", (e) => {
+  const card = e.target.closest?.(".vehicle-card");
+  if (!card || e.pointerType !== "mouse") return;
+  const rect = card.getBoundingClientRect();
+  card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+  card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+});
 
 // ---------- Gemeinsame Bausteine ----------
 
@@ -882,7 +1003,7 @@ function offlineBannerHtml() {
   </div>`;
 }
 
-function topbarHtml({ backHref = null, title, icon = "🚗", rightHref = "#/settings", rightIcon = "gear" } = {}) {
+function topbarHtml({ backHref = null, title, icon = "🚗", rightHref = "#/settings", rightIcon = "gear", brand = false } = {}) {
   const backBtn = backHref
     ? `<a href="${backHref}" class="icon-btn" aria-label="Zurück" title="Zurück">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -893,7 +1014,7 @@ function topbarHtml({ backHref = null, title, icon = "🚗", rightHref = "#/sett
 
   const rightBtn = rightHref
     ? `<a href="${rightHref}" class="icon-btn" aria-label="Einstellungen" title="Einstellungen" style="position:relative;">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <svg data-spin width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" stroke="currentColor" stroke-width="1.8"/>
           <path d="M19.4 13.5c.04-.33.06-.66.06-1s-.02-.67-.06-1l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.6 7.6 0 0 0-1.73-1l-.36-2.54a.5.5 0 0 0-.5-.43h-3.84a.5.5 0 0 0-.5.43l-.36 2.54c-.63.24-1.21.58-1.73 1l-2.39-.96a.5.5 0 0 0-.6.22L2.65 9.28a.5.5 0 0 0 .12.64L4.8 11.5c-.04.33-.06.66-.06 1s.02.67.06 1l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.4.31.6.22l2.39-.96c.52.42 1.1.76 1.73 1l.36 2.54c.05.25.26.43.5.43h3.84c.24 0 .45-.18.5-.43l.36-2.54c.63-.24 1.21-.58 1.73-1l2.39.96c.22.09.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64L19.4 13.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
         </svg>
@@ -906,7 +1027,7 @@ function topbarHtml({ backHref = null, title, icon = "🚗", rightHref = "#/sett
       ${backBtn}
       <div class="brand">
         <img class="brand-logo" src="/static/icons/icon-192.png" alt="ServicePlan">
-        <h1>${escapeHtml(title)}</h1>
+        <h1${brand ? ' class="brand-gradient"' : ""}>${escapeHtml(title)}</h1>
       </div>
       ${rightBtn}
     </div>
@@ -1227,7 +1348,8 @@ function formatMonthYear(iso) {
 }
 
 function formatKm(value) {
-  return new Intl.NumberFormat("de-DE").format(Number(value)) + " km";
+  const n = Number(value);
+  return (Number.isFinite(n) ? new Intl.NumberFormat("de-DE").format(n) : String(value)) + " km";
 }
 
 function worstStatus(statuses) {
@@ -1339,11 +1461,31 @@ async function renderVehicleListView() {
         <div class="service-header"><h2 class="card-title">Was ist fällig?</h2></div>
         ${pendingDue.length
           ? `<div class="due-list">${pendingDue.map(i => dueRowHtml(i, { showVehicle: true })).join("")}</div>`
-          : `<p class="empty-hint due-all-ok">✅ Aktuell ist nichts überfällig oder bald fällig.</p>`}
+          : `<p class="due-all-ok">✅ Aktuell ist nichts überfällig oder bald fällig.</p>`}
+      </section>` : "";
+
+  const vehicleStatus = (v) => {
+    const items = dueByVehicle.get(String(v.id)) || [];
+    return items.length ? worstStatus(items.map(i => i.status)) : "none";
+  };
+  const overdueCount = pendingDue.filter(i => i.status === "overdue").length;
+  const soonCount = pendingDue.filter(i => i.status === "soon").length;
+  const okVehicles = vehicles.filter(v => vehicleStatus(v) === "ok" || vehicleStatus(v) === "none").length;
+
+  const hour = new Date().getHours();
+  const greeting = hour < 11 ? "Guten Morgen" : hour < 18 ? "Hallo" : "Guten Abend";
+  const userName = getAccount()?.username;
+
+  const statsSection = vehicles.length ? `
+      <section class="stats-grid">
+        <div class="stat-tile stat-primary"><span class="stat-icon">🚘</span><span class="stat-label">Fahrzeuge</span><span class="stat-value" data-count="${vehicles.length}">${vehicles.length}</span></div>
+        <div class="stat-tile stat-danger ${overdueCount ? "has-items" : ""}"><span class="stat-icon">⏰</span><span class="stat-label">Überfällig</span><span class="stat-value" data-count="${overdueCount}">${overdueCount}</span></div>
+        <div class="stat-tile stat-warning ${soonCount ? "has-items" : ""}"><span class="stat-icon">📅</span><span class="stat-label">Bald fällig</span><span class="stat-value" data-count="${soonCount}">${soonCount}</span></div>
+        <div class="stat-tile stat-success"><span class="stat-icon">✅</span><span class="stat-label">Alles OK</span><span class="stat-value" data-count="${okVehicles}">${okVehicles}</span></div>
       </section>` : "";
 
   const cards = vehicles.map(v => `
-    <a class="vehicle-card" href="#/vehicle/${v.id}">
+    <a class="vehicle-card status-${vehicleStatus(v)}" href="#/vehicle/${v.id}">
       <div class="vehicle-card-header">
         <div class="vehicle-avatar">${v.photo_attachment_id ? `<img data-attachment-id="${escapeHtml(v.photo_attachment_id)}" alt="${escapeHtml(v.name)}">` : "🚘"}</div>
         <div class="vehicle-title">
@@ -1356,7 +1498,7 @@ async function renderVehicleListView() {
       <div class="vehicle-meta">
         ${v.engine ? `<span class="chip">🔧 ${escapeHtml(v.engine)}</span>` : ""}
         ${v.year ? `<span class="chip">📅 ${escapeHtml(v.year)}</span>` : ""}
-        ${v.mileage ? `<span class="chip">📏 ${escapeHtml(v.mileage)} km</span>` : ""}
+        ${v.mileage ? `<span class="chip">📏 ${escapeHtml(formatKm(v.mileage))}</span>` : ""}
       </div>` : ""}
       <span class="vehicle-arrow">Fahrzeug öffnen
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1365,15 +1507,18 @@ async function renderVehicleListView() {
   `).join("");
 
   return `${offlineBannerHtml()}
-    ${topbarHtml({ title: "ServicePlanAPP" })}
+    ${topbarHtml({ title: "ServicePlanAPP", brand: true })}
     <main class="container">
-      <section class="page-head">
+      <section class="page-head hero">
         <div>
+          <span class="eyebrow">${greeting}${userName ? `, ${escapeHtml(userName)}` : ""} 👋</span>
           <h2>Meine Fahrzeuge</h2>
-          <p class="subtitle">${vehicles.length ? vehicles.length + " Fahrzeug" + (vehicles.length !== 1 ? "e" : "") : "Noch keine Fahrzeuge"}</p>
+          <p class="subtitle">${vehicles.length ? vehicles.length + " Fahrzeug" + (vehicles.length !== 1 ? "e" : "") + (pendingDue.length ? ` · ${pendingDue.length} Termin${pendingDue.length !== 1 ? "e" : ""} im Blick` : " · alles im grünen Bereich") : "Noch keine Fahrzeuge"}</p>
         </div>
-        <a class="btn btn-primary" href="#/vehicle/add">${iconPlus} Fahrzeug hinzufügen</a>
+        <a class="btn btn-primary ${vehicles.length ? "hide-mobile" : ""}" href="#/vehicle/add">${iconPlus} Fahrzeug hinzufügen</a>
       </section>
+
+      ${statsSection}
 
       ${dueSection}
 
@@ -1385,7 +1530,8 @@ async function renderVehicleListView() {
           <a class="btn btn-primary" href="#/vehicle/add">${iconPlus} Fahrzeug hinzufügen</a>
         </div>
       `}
-    </main>`;
+    </main>
+    ${vehicles.length ? `<a class="fab" href="#/vehicle/add" aria-label="Fahrzeug hinzufügen" title="Fahrzeug hinzufügen">${iconPlus}</a>` : ""}`;
 }
 
 // ---------- Fahrzeug-Detail ----------
@@ -1453,7 +1599,7 @@ async function renderVehicleDetailView(vehicleId) {
     };
     const tags = Object.entries(workLabels).filter(([key]) => s[key]).map(([, label]) => `<span class="chip">${label}</span>`).join("");
     const nextParts = [];
-    if (s.next_service_mileage) nextParts.push(`bei ${escapeHtml(s.next_service_mileage)} km`);
+    if (s.next_service_mileage) nextParts.push(`bei ${escapeHtml(formatKm(s.next_service_mileage))}`);
     if (s.next_service_date) nextParts.push(`am ${formatDateDisplay(s.next_service_date)}`);
     const linked = attachmentsForTarget(attachments, { serviceId: s.id });
 
@@ -1461,7 +1607,7 @@ async function renderVehicleDetailView(vehicleId) {
       <div class="service-header">
         <div>
           <h3 class="service-date">${formatDateDisplay(s.date)}</h3>
-          ${s.mileage ? `<p class="subtitle subtitle-tight">${escapeHtml(s.mileage)} km</p>` : ""}
+          ${s.mileage ? `<p class="subtitle subtitle-tight">${escapeHtml(formatKm(s.mileage))}</p>` : ""}
         </div>
         <div class="service-header-right">
           ${s.service_type ? `<span class="chip chip-accent">${escapeHtml(s.service_type)}</span>` : ""}
@@ -1472,7 +1618,7 @@ async function renderVehicleDetailView(vehicleId) {
         </div>
       </div>
       ${tags ? `<div class="tag-list">${tags}</div>` : ""}
-      ${(s.workshop || s.cost) ? `<div class="info-grid info-grid-compact">${s.workshop ? infoItem("Werkstatt", s.workshop) : ""}${s.cost ? infoItem("Kosten", s.cost + " €") : ""}</div>` : ""}
+      ${(s.workshop || s.cost) ? `<div class="info-grid info-grid-compact">${s.workshop ? infoItem("Werkstatt", s.workshop) : ""}${s.cost ? infoItem("Kosten", euro(s.cost)) : ""}</div>` : ""}
       ${s.notes ? `<p class="service-notes">${escapeHtml(s.notes)}</p>` : ""}
       ${linked.length ? `<div class="linked-attachments"><span class="attachment-label">📎 Anhänge</span>${linkedAttachmentsHtml(linked)}</div>` : ""}
       ${nextParts.length ? `<div class="next-service"><span class="next-service-label">Nächste Wartung</span><span>${nextParts.join(" · ")}</span></div>` : ""}
@@ -1495,13 +1641,18 @@ async function renderVehicleDetailView(vehicleId) {
           <a class="icon-btn icon-btn-sm" href="#/vehicle/${vehicle.id}/edit" aria-label="Bearbeiten" title="Bearbeiten">${iconPencil}</a>
           <button type="button" class="icon-btn icon-btn-sm icon-btn-danger" data-action="delete-vehicle" data-id="${vehicle.id}" aria-label="Löschen" title="Löschen">${iconTrash}</button>
         </div>
+        ${(vehicle.license_plate || vehicle.mileage || vehicle.year) ? `<div class="hero-chips">
+            ${vehicle.license_plate ? `<span class="chip chip-accent">${escapeHtml(vehicle.license_plate)}</span>` : ""}
+            ${vehicle.mileage ? `<span class="chip">📏 ${escapeHtml(formatKm(vehicle.mileage))}</span>` : ""}
+            ${vehicle.year ? `<span class="chip">📅 ${escapeHtml(vehicle.year)}</span>` : ""}
+          </div>` : ""}
       </section>
 
       <section class="card">
         <div class="service-header"><h2 class="card-title">Fahrzeugdaten</h2></div>
         <div class="info-grid">
           ${infoItem("Marke", vehicle.brand)}${infoItem("Modell", vehicle.model)}${infoItem("Motor", vehicle.engine)}${infoItem("Baujahr", vehicle.year)}
-          ${infoItem("Farbe", vehicle.color)}${infoItem("Kennzeichen", vehicle.license_plate)}${infoItem("FIN", vehicle.fin)}${infoItem("Kilometerstand", vehicle.mileage ? vehicle.mileage + " km" : "–")}${infoItem("HU / TÜV fällig", vehicle.hu_due_date ? formatMonthYear(vehicle.hu_due_date) : "–")}
+          ${infoItem("Farbe", vehicle.color)}${infoItem("Kennzeichen", vehicle.license_plate)}${infoItem("FIN", vehicle.fin)}${infoItem("Kilometerstand", vehicle.mileage ? formatKm(vehicle.mileage) : "–")}${infoItem("HU / TÜV fällig", vehicle.hu_due_date ? formatMonthYear(vehicle.hu_due_date) : "–")}
         </div>
       </section>
 
@@ -1512,7 +1663,7 @@ async function renderVehicleDetailView(vehicleId) {
           : `<p class="empty-hint">Keine Termine hinterlegt. Trage beim Fahrzeug den HU/TÜV-Termin oder bei einer Wartung die nächste Wartung ein.</p>`}
       </section>
 
-      <section class="card vehicle-costs-link"><div><h2 class="card-title">Fahrzeugkosten</h2><p class="subtitle">Wartungen, Versicherung, Steuer und Kaufpreis</p></div><a class="btn btn-primary" href="#/vehicle/${vehicle.id}/costs">Kosten</a></section>
+      <section class="card vehicle-costs-link"><div><h2 class="card-title">Fahrzeugkosten</h2><p class="subtitle">Wartungen, Versicherung, Steuer und Kaufpreis</p></div><a class="btn btn-primary" href="#/vehicle/${vehicle.id}/costs">Kosten ansehen</a></section>
 
       <section class="card">
         <div class="service-header"><h2 class="card-title">Bilder &amp; Dokumente</h2></div>
@@ -1528,7 +1679,7 @@ async function renderVehicleDetailView(vehicleId) {
       ${notes.length ? `<div class="stack">${noteCards}</div>` : `<p class="empty-hint">Keine Notizen vorhanden.</p>`}
 
       <section class="page-head page-head-tight"><h2>Wartungshistorie</h2><a href="#/vehicle/${vehicle.id}/service/add" class="btn btn-primary">${iconPlus} Wartung hinzufügen</a></section>
-      ${services.length ? `<div class="stack">${serviceCards}</div>` : `<p class="empty-hint">Noch keine Wartungen vorhanden.</p>`}
+      ${services.length ? `<div class="stack timeline">${serviceCards}</div>` : `<p class="empty-hint">Noch keine Wartungen vorhanden.</p>`}
 
     </main>`;
 }
@@ -1960,6 +2111,15 @@ async function renderSettingsView() {
           <div class="form-buttons">
             <button type="button" class="btn btn-primary" id="manual-sync-btn">Jetzt synchronisieren</button>
           <div id="manual-sync-result" class="sync-result" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Darstellung</h3>
+          <p class="card-text">Das dunkle Design ist Standard. „System“ folgt der Einstellung deines Geräts.</p>
+          <div class="segmented" role="group" aria-label="Darstellung">
+            ${[["dark", "🌙 Dunkel"], ["light", "☀️ Hell"], ["system", "🖥️ System"]].map(([value, label]) =>
+              `<button type="button" data-theme-choice="${value}" aria-pressed="${getTheme() === value}">${label}</button>`).join("")}
           </div>
         </div>
 
@@ -2422,18 +2582,29 @@ function bindSettings() {
     }
   });
 
+  document.querySelectorAll("[data-theme-choice]").forEach(btn => btn.addEventListener("click", () => {
+    setTheme(btn.dataset.themeChoice);
+    document.querySelectorAll("[data-theme-choice]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+  }));
+
   document.getElementById("manual-sync-btn").addEventListener("click", async () => {
     const btn = document.getElementById("manual-sync-btn");
     const result = document.getElementById("manual-sync-result");
     if (result) result.textContent = "Synchronisiere…";
     if (btn) btn.disabled = true;
+    // Die Seite wird nach dem Sync neu gezeichnet – Meldung daher im neuen Element anzeigen.
+    const showResult = (text, ok) => {
+      const el = document.getElementById("manual-sync-result");
+      if (el) el.innerHTML = `<div class="message ${ok ? "success" : "error"}">${escapeHtml(text)}</div>`;
+    };
     try {
       const status = await sync({ rerender: true, manual: true });
-      if (result) result.textContent = status === "skipped" ? "Nicht synchronisiert: offline oder kein Token." : "Synchronisierung erfolgreich abgeschlossen.";
+      showResult(status === "skipped" ? "Nicht synchronisiert: offline oder kein Token." : "Synchronisierung erfolgreich abgeschlossen.", status !== "skipped");
     } catch (err) {
-      if (result) result.textContent = `Synchronisierung fehlgeschlagen: ${err.message || err}`;
+      showResult(`Synchronisierung fehlgeschlagen: ${err.message || err}`, false);
     } finally {
-      if (btn) btn.disabled = false;
+      const currentBtn = document.getElementById("manual-sync-btn");
+      if (currentBtn) currentBtn.disabled = false;
     }
   });
 
