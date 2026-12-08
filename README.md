@@ -322,7 +322,7 @@ sudo tar czf ~/serviceplan-backup-$(date +%F).tar.gz -C /opt/serviceplan instanc
 ### Wiederherstellung auf einem neuen Server
 
 1. ServicePlan wie oben beschrieben installieren (Schritte 1–8).
-2. Die App öffnen und mit dem neuen Geräte-Token verbinden.
+2. Den ersten Benutzer anlegen (Schritt 6), die App öffnen und anmelden.
 3. ⚙️ **Einstellungen → Backup importieren**, ZIP-Datei auswählen und **Import starten**.
 
 ---
