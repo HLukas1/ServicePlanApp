@@ -847,6 +847,15 @@ async function renderCurrentRoute() {
     return;
   }
 
+  // Ein geöffnetes Formular wird nicht neu aufgebaut (z.B. durch den Sync
+  // im Hintergrund), sonst wären bereits getippte Eingaben weg.
+  if (formGuard && formGuard.route === location.hash && document.body.contains(formGuard.form)) {
+    await refreshPendingBadge();
+    updateOfflineBanner();
+    return;
+  }
+  formGuard = null;
+
   const route = parseRoute();
   let html;
 
@@ -869,12 +878,151 @@ async function renderCurrentRoute() {
 
   root.innerHTML = html;
   bindCurrentView(route);
+  placeActionBar();
   hydrateAttachmentImages();
   await refreshPendingBadge();
   updateOfflineBanner();
 }
 
-window.addEventListener("hashchange", renderCurrentRoute);
+// ---------- Ungesicherte Änderungen ----------
+// Formulare merken sich ihren Ausgangszustand. Wer sie mit Änderungen verlässt
+// (Zurück, Abbrechen, Link, Zurück-Taste des Handys), wird gefragt.
+
+let formGuard = null;
+let restoringHash = false;
+
+function formSnapshot(form) {
+  return Array.from(form.elements)
+    .filter(el => el.name && el.type !== "file" && el.type !== "submit")
+    .map(el => `${el.name}=${el.type === "checkbox" ? el.checked : el.value}`)
+    .join("\u0001");
+}
+
+function guardForm(form, { label, extraDirty = () => false } = {}) {
+  const initial = formSnapshot(form);
+  formGuard = {
+    form,
+    label,
+    route: location.hash,
+    afterSave: null,
+    isDirty() {
+      return document.body.contains(form) && form.dataset.saving !== "1" && (formSnapshot(form) !== initial || extraDirty());
+    }
+  };
+}
+
+// Nach dem Sichern dorthin, wohin der Nutzer eigentlich wollte.
+function finishFormSave(defaultHash) {
+  const target = formGuard?.afterSave || defaultHash;
+  formGuard = null;
+  if (location.hash === target) renderCurrentRoute();
+  else location.hash = target;
+}
+
+// Verhindert doppeltes Speichern (Taste oben und unten, doppeltes Tippen).
+function beginSave(form) {
+  if (form.dataset.saving === "1") return false;
+  form.dataset.saving = "1";
+  return true;
+}
+
+function endSaveWithError(form) {
+  delete form.dataset.saving;
+}
+
+function closeUnsavedDialog() {
+  document.getElementById("unsaved-sheet")?.remove();
+  document.body.classList.remove("sheet-open");
+}
+
+function showUnsavedDialog(target) {
+  closeUnsavedDialog();
+  const guard = formGuard;
+  if (!guard) return;
+  const host = document.createElement("div");
+  host.id = "unsaved-sheet";
+  host.className = "sheet-host";
+  host.innerHTML = `
+    <div class="sheet-backdrop" data-sheet="stay"></div>
+    <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="unsaved-title" aria-describedby="unsaved-text">
+      <h2 id="unsaved-title">Änderungen sichern?</h2>
+      <p id="unsaved-text">Deine Änderungen an ${escapeHtml(guard.label || "diesem Eintrag")} sind noch nicht gesichert.</p>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-primary btn-block" data-sheet="save">Sichern</button>
+        <button type="button" class="btn btn-danger btn-block" data-sheet="discard">Verwerfen</button>
+        <button type="button" class="btn btn-tinted btn-block" data-sheet="stay">Weiter bearbeiten</button>
+      </div>
+    </div>`;
+  document.body.appendChild(host);
+  document.body.classList.add("sheet-open");
+  requestAnimationFrame(() => host.classList.add("open"));
+  host.querySelector('[data-sheet="save"]').focus();
+
+  const onKey = (e) => { if (e.key === "Escape") { stay(); } };
+  const stay = () => { document.removeEventListener("keydown", onKey); closeUnsavedDialog(); };
+  document.addEventListener("keydown", onKey);
+
+  host.addEventListener("click", (e) => {
+    const action = e.target.closest("[data-sheet]")?.dataset.sheet;
+    if (!action) return;
+    document.removeEventListener("keydown", onKey);
+    closeUnsavedDialog();
+    if (action === "save") {
+      guard.afterSave = target;
+      guard.form.requestSubmit();
+    } else if (action === "discard") {
+      formGuard = null;
+      location.hash = target;
+    }
+  });
+}
+
+// Links innerhalb der App (Zurück, Abbrechen, Kopfzeile)
+document.addEventListener("click", (e) => {
+  const link = e.target.closest('a[href^="#"]');
+  if (!link || !formGuard || !formGuard.isDirty()) return;
+  const href = link.getAttribute("href");
+  if (href === formGuard.route) return;
+  e.preventDefault();
+  showUnsavedDialog(href);
+}, true);
+
+// Zurück-Taste des Handys bzw. Browsers
+window.addEventListener("hashchange", () => {
+  if (restoringHash) { restoringHash = false; return; }
+  if (formGuard && formGuard.isDirty() && location.hash !== formGuard.route) {
+    const target = location.hash || "#/";
+    restoringHash = true;
+    location.hash = formGuard.route;
+    showUnsavedDialog(target);
+    return;
+  }
+  closeUnsavedDialog();
+  renderCurrentRoute();
+});
+
+// Seite neu laden oder schließen
+window.addEventListener("beforeunload", (e) => {
+  if (formGuard && formGuard.isDirty()) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+
+// Speichern-Leiste über der Bildschirmtastatur halten (vor allem iPhone).
+function placeActionBar() {
+  const bar = document.querySelector(".action-bar");
+  const vv = window.visualViewport;
+  if (!bar || !vv) return;
+  const keyboard = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  bar.style.transform = keyboard > 40 ? `translateY(${-keyboard}px)` : "";
+  bar.classList.toggle("keyboard-open", keyboard > 40);
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", placeActionBar);
+  window.visualViewport.addEventListener("scroll", placeActionBar);
+}
 
 // ---------- Gemeinsame Bausteine ----------
 
@@ -1806,6 +1954,11 @@ function huFieldsHtml(huDueDate) {
       <p class="field-hint">Wie auf der Plakette. Die HU gilt bis zum Monatsende. ${getDueSettings().due_soon_days_hu} Tage vorher erscheint sie unter „Anstehend“.</p>`;
 }
 
+// „Sichern“ oben rechts: immer erreichbar, auch wenn die Tastatur offen ist.
+function topbarSaveHtml(formId) {
+  return `<button type="submit" form="${formId}" class="nav-btn nav-btn-text nav-btn-strong">Sichern</button>`;
+}
+
 function actionBarHtml(label, cancelHref) {
   return `<div class="action-bar"><div class="action-bar-inner">
     <a href="${cancelHref}" class="btn btn-tinted">Abbrechen</a>
@@ -1817,7 +1970,7 @@ function renderVehicleFormView(vehicle) {
   const editMode = !!vehicle;
   const cancelHref = vehicle ? `#/vehicle/${vehicle.id}` : "#/";
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle ? vehicle.name : "Fahrzeuge", title: editMode ? "Bearbeiten" : "Neues Fahrzeug", staticTitle: true })}
+    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle ? vehicle.name : "Fahrzeuge", title: editMode ? "Bearbeiten" : "Neues Fahrzeug", staticTitle: true, right: topbarSaveHtml("vehicle-form") })}
     <main class="page page-with-bar">
       <form id="vehicle-form" class="form-stack" data-mode="${editMode ? "edit" : "create"}" data-id="${vehicle?.id ?? ""}">
         ${vehicleFormFields(vehicle)}
@@ -1869,7 +2022,7 @@ async function renderServiceFormView(vehicleId, serviceId) {
   const cancelHref = `#/vehicle/${vehicle.id}`;
 
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle.name, title: editMode ? "Wartung bearbeiten" : "Neue Wartung", staticTitle: true })}
+    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle.name, title: editMode ? "Wartung bearbeiten" : "Neue Wartung", staticTitle: true, right: topbarSaveHtml("service-form") })}
     <main class="page page-with-bar">
       <form id="service-form" class="form-stack" data-mode="${editMode ? "edit" : "create"}" data-id="${service?.id ?? ""}" data-vehicle-id="${vehicle.id}">
         <div class="fieldset">
@@ -1944,7 +2097,7 @@ async function renderNoteFormView(vehicleId, noteId) {
   const cancelHref = `#/vehicle/${vehicle.id}`;
 
   return `${offlineBannerHtml()}
-    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle.name, title: editMode ? "Notiz bearbeiten" : "Neue Notiz", staticTitle: true })}
+    ${topbarHtml({ backHref: cancelHref, backLabel: vehicle.name, title: editMode ? "Notiz bearbeiten" : "Neue Notiz", staticTitle: true, right: topbarSaveHtml("note-form") })}
     <main class="page page-with-bar">
       <form id="note-form" class="form-stack" data-mode="${editMode ? "edit" : "create"}" data-id="${note?.id ?? ""}" data-vehicle-id="${vehicle.id}">
         <div class="fields">
@@ -2274,8 +2427,7 @@ async function handleVehiclePhotoFile(file, vehicleId) {
       await idbPut("attachments", old);
     }
   }
-  await createAttachment(vehicleId, file, { isVehicleImage: true });
-  await renderCurrentRoute();
+  await createAttachment(vehicleId, file, { isVehicleImage: true, title: "Fahrzeugfoto" });
 }
 
 async function queueFormFiles(files, vehicleId, { serviceId = null, noteId = null } = {}) {
@@ -2362,6 +2514,9 @@ function bindVehicleForm() {
     input.value = "";
     if (form.dataset.mode === "edit") {
       await handleVehiclePhotoFile(file, form.dataset.id);
+      const preview = document.getElementById("vehicle-photo-preview");
+      if (preview) preview.innerHTML = `<img src="${URL.createObjectURL(file)}" alt="Fahrzeugfoto">`;
+      toast("Foto geändert");
     } else {
       form._pendingVehiclePhoto = file;
       const preview = document.getElementById("vehicle-photo-preview");
@@ -2381,7 +2536,16 @@ function bindVehicleForm() {
     vehicle.photo_attachment_id = null;
     await idbPut("vehicles", vehicle);
     await enqueue("vehicle", "update", form.dataset.id, { photo_attachment_id: null });
-    await renderCurrentRoute();
+    triggerSync();
+    const preview = document.getElementById("vehicle-photo-preview");
+    if (preview) preview.innerHTML = icon("car", 34, 1.4);
+    document.getElementById("vehicle-photo-remove")?.remove();
+    toast("Foto entfernt");
+  });
+
+  guardForm(form, {
+    label: form.dataset.mode === "edit" ? "diesem Fahrzeug" : "dem neuen Fahrzeug",
+    extraDirty: () => !!form._pendingVehiclePhoto
   });
 
   form.addEventListener("submit", async (e) => {
@@ -2391,6 +2555,7 @@ function bindVehicleForm() {
       alert("Für die nächste HU bitte Monat und Jahr wählen oder beides auf „Kein Termin“ lassen.");
       return;
     }
+    if (!beginSave(form)) return;
     const fields = {
       name: raw.name, brand: raw.brand || null, model: raw.model || null,
       engine: raw.engine || null, year: numOrNull(raw.year), color: raw.color || null,
@@ -2405,11 +2570,11 @@ function bindVehicleForm() {
 
     if (form.dataset.mode === "edit") {
       await updateVehicle(form.dataset.id, fields);
-      location.hash = `#/vehicle/${form.dataset.id}`;
+      finishFormSave(`#/vehicle/${form.dataset.id}`);
     } else {
       const id = await createVehicle(fields);
-      if (form._pendingVehiclePhoto) await createAttachment(id, form._pendingVehiclePhoto, { isVehicleImage: true });
-      location.hash = `#/vehicle/${id}`;
+      if (form._pendingVehiclePhoto) await createAttachment(id, form._pendingVehiclePhoto, { isVehicleImage: true, title: "Fahrzeugfoto" });
+      finishFormSave(`#/vehicle/${id}`);
     }
   });
 }
@@ -2426,8 +2591,11 @@ function bindServiceForm() {
   preview?.addEventListener("input", e => { const i = Number(e.target.dataset.fileTitle); if (Number.isInteger(i) && pendingFiles[i]) pendingFiles[i].title = e.target.value; });
   ["service-camera", "service-images", "service-documents"].forEach(id => document.getElementById(id)?.addEventListener("change", e => addFiles(e.target)));
 
+  guardForm(form, { label: form.dataset.mode === "edit" ? "dieser Wartung" : "der neuen Wartung", extraDirty: () => pendingFiles.length > 0 });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!beginSave(form)) return;
     const btn = form.querySelector('button[type="submit"]');
     const originalText = btn?.textContent || "Speichern";
     if (btn) { btn.disabled = true; btn.textContent = "Speichere…"; }
@@ -2461,12 +2629,13 @@ function bindServiceForm() {
         }
       }
       await queueFormFiles(pendingFiles, vehicleId, { serviceId });
-      location.hash = `#/vehicle/${vehicleId}`;
+      finishFormSave(`#/vehicle/${vehicleId}`);
       if (navigator.onLine && getToken()) await sync({ rerender: false });
     } catch (err) {
       console.error("Wartung konnte nicht gespeichert werden:", err);
       alert(`Speichern fehlgeschlagen: ${err.message || err}`);
       if (btn) { btn.disabled = false; btn.textContent = originalText; }
+      endSaveWithError(form);
     }
   });
 }
@@ -2483,8 +2652,11 @@ function bindNoteForm() {
   preview?.addEventListener("input", e => { const i = Number(e.target.dataset.fileTitle); if (Number.isInteger(i) && pendingFiles[i]) pendingFiles[i].title = e.target.value; });
   ["note-camera", "note-images", "note-documents"].forEach(id => document.getElementById(id)?.addEventListener("change", e => addFiles(e.target)));
 
+  guardForm(form, { label: form.dataset.mode === "edit" ? "dieser Notiz" : "der neuen Notiz", extraDirty: () => pendingFiles.length > 0 });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!beginSave(form)) return;
     const btn = form.querySelector('button[type="submit"]');
     const originalText = btn?.textContent || "Speichern";
     if (btn) { btn.disabled = true; btn.textContent = "Speichere…"; }
@@ -2500,12 +2672,13 @@ function bindNoteForm() {
         noteId = await createNote(vehicleId, fields);
       }
       await queueFormFiles(pendingFiles, vehicleId, { noteId });
-      location.hash = `#/vehicle/${vehicleId}`;
+      finishFormSave(`#/vehicle/${vehicleId}`);
       if (navigator.onLine && getToken()) await sync({ rerender: false });
     } catch (err) {
       console.error("Notiz konnte nicht gespeichert werden:", err);
       alert(`Speichern fehlgeschlagen: ${err.message || err}`);
       if (btn) { btn.disabled = false; btn.textContent = originalText; }
+      endSaveWithError(form);
     }
   });
 }
