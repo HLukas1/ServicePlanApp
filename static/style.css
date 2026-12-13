@@ -1295,3 +1295,52 @@ button:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; tr
 /* Das App-Icon ist hell: feiner Rand, damit es sich vom Hintergrund abhebt */
 .wordmark img, .auth-brand img { box-shadow: inset 0 0 0 1px var(--hairline), 0 0 0 1px var(--hairline); }
 .auth-brand img { box-shadow: 0 0 0 1px var(--hairline), var(--shadow-float); }
+
+/* ---------- Speichern oben rechts & Tastatur ---------- */
+
+.nav-btn-strong { font-weight: 600; }
+
+.action-bar { transition: transform 0.12s linear; will-change: transform; }
+.action-bar.keyboard-open { padding-bottom: var(--s3); }
+
+/* ---------- Nachfrage-Blatt (ungesicherte Änderungen) ---------- */
+
+.sheet-open { overflow: hidden; }
+
+.sheet-host { position: fixed; inset: 0; z-index: 90; }
+
+.sheet-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.32);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.sheet {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 100%;
+    max-width: 480px;
+    padding: var(--s6) var(--s5) calc(var(--s5) + env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-radius: 20px 20px 0 0;
+    box-shadow: var(--shadow-float);
+    transform: translate(-50%, 100%);
+    transition: transform 0.28s var(--ease);
+}
+
+.sheet h2 { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+.sheet p { margin: 6px 0 var(--s5); color: var(--text-2); font-size: 15px; line-height: 1.45; }
+
+.sheet-actions { display: flex; flex-direction: column; gap: var(--s2); }
+.sheet .btn-tinted { background: var(--surface-2); }
+
+.sheet-host.open .sheet-backdrop { opacity: 1; }
+.sheet-host.open .sheet { transform: translate(-50%, 0); }
+
+@media (min-width: 560px) {
+    .sheet { bottom: 50%; border-radius: 20px; transform: translate(-50%, 60%); opacity: 0; transition: transform 0.24s var(--ease), opacity 0.2s ease; }
+    .sheet-host.open .sheet { transform: translate(-50%, 50%); opacity: 1; }
+}

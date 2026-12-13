@@ -1,5 +1,14 @@
 # Changelog
 
+## 7.5.2 – Nichts geht mehr verloren
+
+- Nachfrage beim Verlassen eines Formulars mit ungesicherten Änderungen: „Sichern“, „Verwerfen“ oder „Weiter bearbeiten“. Gilt für Zurück, Abbrechen, Links und die Zurück-Taste des Handys; beim Neuladen der Seite warnt der Browser.
+- „Sichern“ zusätzlich oben rechts in der Kopfzeile, immer erreichbar.
+- Die Speichern-Leiste unten bleibt über der Bildschirmtastatur (iPhone und Android).
+- Fehler behoben: Ein Abgleich im Hintergrund (z.B. wenn das Handy wieder Netz hat) hat ein geöffnetes Formular neu aufgebaut und getippte Eingaben gelöscht.
+- Fehler behoben: Ein neues Fahrzeugfoto beim Bearbeiten hat andere, noch nicht gesicherte Eingaben verworfen.
+- Doppeltes Tippen auf „Sichern“ legt Einträge nicht mehr doppelt an.
+
 ## 7.5.1 – Neues App-Icon
 
 - Neues Icon: Ring der HU-Plakette mit Schraubenschlüssel, in den Farben der App.
