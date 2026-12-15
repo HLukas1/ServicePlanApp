@@ -1344,3 +1344,45 @@ button:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; tr
     .sheet { bottom: 50%; border-radius: 20px; transform: translate(-50%, 60%); opacity: 0; transition: transform 0.24s var(--ease), opacity 0.2s ease; }
     .sheet-host.open .sheet { transform: translate(-50%, 50%); opacity: 1; }
 }
+
+/* ---------- Nächste Fälligkeit als Abstand ---------- */
+
+.interval-row { align-items: flex-end; }
+
+.interval-or {
+    flex: 0 0 auto;
+    padding-bottom: 13px;
+    color: var(--text-3);
+    font-size: 14px;
+}
+
+.input-unit { position: relative; display: flex; align-items: center; }
+.input-unit input { padding-right: 64px; font-variant-numeric: tabular-nums; }
+.input-unit span {
+    position: absolute;
+    right: 13px;
+    color: var(--text-2);
+    font-size: 15px;
+    pointer-events: none;
+}
+.input-unit.is-invalid input { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+
+.next-preview {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: 20px;
+    margin: -4px 0 0;
+    font-size: 15px;
+    color: var(--text-2);
+    line-height: 1.4;
+}
+.next-preview:empty { display: none; }
+.next-preview strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 380px) {
+    .interval-or { padding: 0; }
+}
+
+/* Hinweise auf Formularseiten über der Speichern-Leiste zeigen */
+body:has(.action-bar) .toast-host { bottom: calc(92px + env(safe-area-inset-bottom)); }

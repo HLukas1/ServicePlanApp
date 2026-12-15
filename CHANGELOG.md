@@ -1,5 +1,12 @@
 # Changelog
 
+## 7.6.0 – Nächste Wartung als Abstand
+
+- Die nächste Wartung wird als Abstand eingegeben: „in X km“ und/oder „in X Jahren“ (auch 1,5). Kilometerstand und Datum rechnet die App aus und zeigt sie sofort an.
+- Bei einer neuen Wartung wird der Abstand der letzten Wartung derselben Art vorgeschlagen.
+- Gespeichert wird wie bisher Ziel-Kilometerstand und Zieldatum; bestehende Einträge, Fälligkeiten, HU-Übernahme und PDF-Bericht bleiben unverändert.
+- Hinweise erscheinen auf Formularseiten über der Speichern-Leiste.
+
 ## 7.5.2 – Nichts geht mehr verloren
 
 - Nachfrage beim Verlassen eines Formulars mit ungesicherten Änderungen: „Sichern“, „Verwerfen“ oder „Weiter bearbeiten“. Gilt für Zurück, Abbrechen, Links und die Zurück-Taste des Handys; beim Neuladen der Seite warnt der Browser.
