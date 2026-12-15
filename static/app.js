@@ -1994,6 +1994,51 @@ const WORK_ITEMS = [
   ["brake_fluid", "Bremsflüssigkeit"], ["coolant", "Kühlmittel"], ["transmission_oil", "Getriebeöl"]
 ];
 
+// ---------- Nächste Fälligkeit als Abstand ----------
+// Eingegeben wird „in X km“ bzw. „in X Jahren“, gespeichert bleiben wie bisher
+// der Ziel-Kilometerstand und das Zieldatum.
+
+function parseNumberDe(text) {
+  const t = String(text ?? "").trim().replace(/\s/g, "");
+  if (!t) return null;
+  // „15.000“ = fünfzehntausend, „1,5“ = eineinhalb
+  const normalized = /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, "") : t.replace(",", ".");
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function formatYearsDe(years) {
+  return new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 }).format(years);
+}
+
+function addMonthsIso(iso, months) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const total = (y * 12 + (m - 1)) + months;
+  const ny = Math.floor(total / 12), nm = total % 12 + 1;
+  const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+  return `${ny}-${String(nm).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+}
+
+// Ganze Monate zwischen zwei Daten, oder null, wenn es keine glatten Monate sind.
+function wholeMonthsBetween(fromIso, toIso) {
+  const [y1, m1] = fromIso.split("-").map(Number);
+  const [y2, m2] = toIso.split("-").map(Number);
+  const months = (y2 - y1) * 12 + (m2 - m1);
+  return months > 0 && addMonthsIso(fromIso, months) === toIso ? months : null;
+}
+
+function initialIntervalKm(service) {
+  if (!service?.next_service_mileage || service.mileage == null || service.mileage === "") return "";
+  const km = Number(service.next_service_mileage) - Number(service.mileage);
+  return km > 0 ? formatNumber(km) : "";
+}
+
+function initialIntervalYears(service) {
+  if (!service?.next_service_date || !service.date) return "";
+  const months = wholeMonthsBetween(service.date, service.next_service_date);
+  return months ? formatYearsDe(months / 12) : "";
+}
+
 async function renderServiceFormView(vehicleId, serviceId) {
   let service = null;
   let vehicle;
@@ -2057,12 +2102,22 @@ async function renderServiceFormView(vehicleId, serviceId) {
         <div class="fieldset">
           <h2 class="section-label">Nächste Fälligkeit</h2>
           <div class="fields">
-            <div class="field-row">
-              <div class="field"><label for="s-next-mileage">Bei Kilometerstand</label><input id="s-next-mileage" type="number" inputmode="numeric" min="0" name="next_service_mileage" value="${service?.next_service_mileage ?? ""}"></div>
-              <div class="field"><label for="s-next-date">Spätestens am</label><input id="s-next-date" type="date" name="next_service_date" value="${service?.next_service_date || ""}"></div>
+            <div class="field-row interval-row">
+              <div class="field">
+                <label for="s-interval-km">In</label>
+                <div class="input-unit"><input id="s-interval-km" type="text" inputmode="numeric" autocomplete="off" placeholder="15.000" value="${escapeHtml(initialIntervalKm(service))}"><span>km</span></div>
+              </div>
+              <div class="interval-or" aria-hidden="true">oder</div>
+              <div class="field">
+                <label for="s-interval-years">In</label>
+                <div class="input-unit"><input id="s-interval-years" type="text" inputmode="decimal" autocomplete="off" placeholder="1" value="${escapeHtml(initialIntervalYears(service))}"><span id="s-years-unit">Jahren</span></div>
+              </div>
             </div>
+            <input type="hidden" id="s-next-mileage" name="next_service_mileage" value="${service?.next_service_mileage ?? ""}">
+            <input type="hidden" id="s-next-date" name="next_service_date" value="${service?.next_service_date || ""}">
+            <p id="s-next-preview" class="next-preview" aria-live="polite"></p>
           </div>
-          <p class="section-foot">Erscheint dann unter „Anstehend“. Bei der Art „TÜV“ wird das Datum als nächste HU übernommen.</p>
+          <p class="section-foot">Je nachdem, was zuerst erreicht ist. Jahre auch mit Komma, z.B. 1,5. Bei der Art „TÜV“ wird das Datum als nächste HU übernommen.</p>
         </div>
 
         <div class="fieldset">
@@ -2590,6 +2645,7 @@ function bindServiceForm() {
   };
   preview?.addEventListener("input", e => { const i = Number(e.target.dataset.fileTitle); if (Number.isInteger(i) && pendingFiles[i]) pendingFiles[i].title = e.target.value; });
   ["service-camera", "service-images", "service-documents"].forEach(id => document.getElementById(id)?.addEventListener("change", e => addFiles(e.target)));
+  bindNextServiceInterval(form);
 
   guardForm(form, { label: form.dataset.mode === "edit" ? "dieser Wartung" : "der neuen Wartung", extraDirty: () => pendingFiles.length > 0 });
 
@@ -2638,6 +2694,96 @@ function bindServiceForm() {
       endSaveWithError(form);
     }
   });
+}
+
+function bindNextServiceInterval(form) {
+  const kmInput = document.getElementById("s-interval-km");
+  const yearsInput = document.getElementById("s-interval-years");
+  const yearsUnit = document.getElementById("s-years-unit");
+  const nextKm = document.getElementById("s-next-mileage");
+  const nextDate = document.getElementById("s-next-date");
+  const preview = document.getElementById("s-next-preview");
+  const dateInput = document.getElementById("s-date");
+  const mileageInput = document.getElementById("s-mileage");
+  const typeSelect = document.getElementById("s-type");
+  if (!kmInput || !yearsInput) return;
+
+  // Bisher gespeicherte Werte, die sich nicht als Abstand darstellen lassen,
+  // bleiben erhalten, bis das Feld geändert wird.
+  let kmTouched = kmInput.value !== "";
+  let yearsTouched = yearsInput.value !== "";
+  let vehicleMileage = null;
+  let kmInvalid = false, yearsInvalid = false;
+
+  const recompute = () => {
+    kmInvalid = yearsInvalid = false;
+    const km = parseNumberDe(kmInput.value);
+    const years = parseNumberDe(yearsInput.value);
+    yearsUnit.textContent = years === 1 ? "Jahr" : "Jahren";
+
+    if (kmTouched) {
+      const base = parseNumberDe(mileageInput.value) ?? vehicleMileage;
+      if (km === null) nextKm.value = "";
+      else if (!(km > 0) || km > 1000000) { kmInvalid = true; nextKm.value = ""; }
+      else nextKm.value = base != null ? String(Math.round(base + km)) : "";
+    }
+    if (yearsTouched) {
+      if (years === null) nextDate.value = "";
+      else if (!(years > 0) || years > 30) { yearsInvalid = true; nextDate.value = ""; }
+      else nextDate.value = dateInput.value ? addMonthsIso(dateInput.value, Math.max(1, Math.round(years * 12))) : "";
+    }
+
+    const parts = [];
+    if (nextKm.value) parts.push(`bei <strong>${escapeHtml(formatKm(nextKm.value))}</strong>`);
+    if (nextDate.value) parts.push(`am <strong>${escapeHtml(formatDateDisplay(nextDate.value))}</strong>`);
+
+    kmInput.closest(".input-unit").classList.toggle("is-invalid", kmInvalid);
+    yearsInput.closest(".input-unit").classList.toggle("is-invalid", yearsInvalid);
+
+    if (kmInvalid || yearsInvalid) {
+      preview.innerHTML = `<span class="status-overdue">${kmInvalid ? "Bitte eine Kilometerzahl größer 0 eingeben." : "Bitte Jahre zwischen 0,1 und 30 eingeben, z.B. 1 oder 1,5."}</span>`;
+    } else if (kmTouched && km > 0 && !nextKm.value) {
+      preview.innerHTML = `Trag oben den Kilometerstand ein, dann rechne ich den nächsten Termin aus.`;
+    } else if (parts.length) {
+      preview.innerHTML = `${icon("next", 16)}<span>Nächster Termin ${parts.join(" oder ")}</span>`;
+    } else {
+      preview.innerHTML = "";
+    }
+  };
+
+  kmInput.addEventListener("input", () => { kmTouched = true; recompute(); });
+  yearsInput.addEventListener("input", () => { yearsTouched = true; recompute(); });
+  kmInput.addEventListener("blur", () => { const n = parseNumberDe(kmInput.value); if (n > 0) kmInput.value = formatNumber(Math.round(n)); });
+  [dateInput, mileageInput].forEach(el => el?.addEventListener("input", recompute));
+
+  // Beim Speichern ungültige Abstände nicht still verwerfen.
+  form.addEventListener("submit", (e) => {
+    recompute();
+    if (kmInvalid || yearsInvalid) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      (kmInvalid ? kmInput : yearsInput).focus();
+    }
+  }, true);
+
+  // Vorschlag: Abstand der letzten Wartung derselben Art übernehmen.
+  (async () => {
+    const vehicle = await idbGetById("vehicles", form.dataset.vehicleId);
+    if (vehicle?.mileage != null && vehicle.mileage !== "") vehicleMileage = Number(vehicle.mileage);
+    const others = (await idbGetAll("services"))
+      .filter(x => idEq(x.vehicle_id, form.dataset.vehicleId) && !idEq(x.id, form.dataset.id))
+      .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+    typeSelect?.addEventListener("change", () => {
+      if (form.dataset.mode === "edit" || kmInput.value || yearsInput.value) return;
+      const last = others.find(x => x.service_type === typeSelect.value && (x.next_service_mileage || x.next_service_date));
+      if (!last) return;
+      const km = initialIntervalKm(last), years = initialIntervalYears(last);
+      if (km) { kmInput.value = km; kmTouched = true; }
+      if (years) { yearsInput.value = years; yearsTouched = true; }
+      if (km || years) { recompute(); toast(`Abstand wie bei der letzten ${typeSelect.value}`); }
+    });
+    recompute();
+  })();
 }
 
 function bindNoteForm() {

@@ -44,7 +44,7 @@ Deine Daten bleiben bei dir: Es gibt keine Cloud, kein Konto bei einem Anbieter 
 ### Wartungen
 - Wartungshistorie mit Datum, Kilometerstand, Wartungsart (Inspektion, Ölwechsel, Reparatur, Bremsen, Zahnriemen, TÜV, Sonstiges), Werkstatt, Kosten und Notizen.
 - Durchgeführte Arbeiten zum Abhaken: Motoröl, Ölfilter, Zündkerzen, Luftfilter, Pollenfilter, Zahnriemen, Bremsflüssigkeit, Kühlmittel, Getriebeöl.
-- Pro Wartung lässt sich die **nächste Wartung** festlegen, nach Kilometerstand, nach Datum oder nach beidem.
+- Pro Wartung legst du die **nächste Wartung** als Abstand fest: „in 15.000 km“, „in 1,5 Jahren“ oder beides. Die App rechnet Kilometerstand und Datum aus und schlägt den Abstand der letzten Wartung derselben Art vor.
 
 ### „Was ist fällig?“ – Übersicht auf der Startseite
 - Die Startseite zeigt alle Termine, die **überfällig** (rot) oder **bald fällig** (gelb) sind, über alle Fahrzeuge hinweg. Die dringendsten stehen oben.
